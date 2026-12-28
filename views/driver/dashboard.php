@@ -87,11 +87,23 @@
                                 <h6 class="fw-semibold text-dark"><i class="bi bi-telephone text-success"></i> <?= e($activeBooking['user_phone']) ?></h6>
                             </div>
                             <div class="col-md-6">
-                                <span class="text-muted small d-block">Pickup Point:</span>
+                                <span class="text-muted small d-block">Pickup Point (A):</span>
                                 <p class="small text-dark mb-2 fw-medium"><i class="bi bi-geo-alt-fill text-success"></i> <?= e($activeBooking['pickup_location']) ?></p>
                                 <span class="text-muted small d-block">Drop Point:</span>
                                 <p class="small text-dark mb-0 fw-medium"><i class="bi bi-geo-alt-fill text-danger"></i> <?= e($activeBooking['drop_location']) ?></p>
+                                <div class="mt-2 small text-muted">
+                                    Updated Fare: <strong class="text-primary" id="driver_est_fare">₹<?= number_format($activeBooking['estimated_fare'], 2) ?></strong>
+                                    &bull; Distance: <strong id="driver_est_dist"><?= e($activeBooking['distance']) ?> km</strong>
+                                </div>
                             </div>
+                        </div>
+
+                        <!-- Dynamic Intermediate Stops Section -->
+                        <div id="driverStopsSection" class="border-top mt-3 pt-3 d-none">
+                            <h6 class="fw-bold text-dark small mb-2">
+                                <i class="bi bi-signpost-split text-warning me-1"></i>Stops / Friend Pickups
+                            </h6>
+                            <div id="driverStopsList"></div>
                         </div>
 
                         <!-- Action controls -->
@@ -154,6 +166,18 @@
                                         </div>
                                         <div class="small mb-3">
                                             <div class="mb-1"><i class="bi bi-geo-alt text-success me-1"></i><strong>Pickup:</strong> <?= e($req['pickup_location']) ?></div>
+                                            <?php if (!empty($req['stops'])): ?>
+                                                <?php foreach ($req['stops'] as $st): ?>
+                                                    <div class="mb-1 ps-2 border-start border-2 border-warning">
+                                                        <i class="bi bi-signpost-split text-warning me-1"></i>
+                                                        <strong>Stop #<?= intval($st['stop_order']) ?>:</strong> <?= e($st['stop_location']) ?>
+                                                        <span class="badge bg-warning text-dark ms-1" style="font-size: 10px;"><?= e(Booking::getStopPurposeLabel($st['stop_purpose'])) ?></span>
+                                                        <?php if ($st['stop_purpose'] === 'friend_pickup' && !empty($st['friend_name'])): ?>
+                                                            <div class="text-muted" style="font-size: 11px;">Friend: <?= e($st['friend_name']) ?><?= !empty($st['friend_phone']) ? ' (' . e($st['friend_phone']) . ')' : '' ?></div>
+                                                        <?php endif; ?>
+                                                    </div>
+                                                <?php endforeach; ?>
+                                            <?php endif; ?>
                                             <div><i class="bi bi-geo-alt text-danger me-1"></i><strong>Drop:</strong> <?= e($req['drop_location']) ?></div>
                                         </div>
                                         <div class="d-flex gap-2">
@@ -193,13 +217,155 @@
     <script src="assets/js/map.js"></script>
     <script>
         $(document).ready(function() {
+            const bookingId = <?= $activeBooking['id'] ?>;
+            const rideStatus = "<?= $activeBooking['status'] ?>";
             const coordinates = {
                 pickup: { lat: parseFloat("<?= $activeBooking['pickup_lat'] ?>"), lng: parseFloat("<?= $activeBooking['pickup_lng'] ?>") },
                 drop: { lat: parseFloat("<?= $activeBooking['drop_lat'] ?>"), lng: parseFloat("<?= $activeBooking['drop_lng'] ?>") },
-                driver: { lat: parseFloat("<?= $driver['latitude'] ?>"), lng: parseFloat("<?= $driver['longitude'] ?>") }
+                driver: { lat: parseFloat("<?= $driver['latitude'] ?>"), lng: parseFloat("<?= $driver['longitude'] ?>") },
+                stops: <?= json_encode($activeBooking['stops'] ?? []) ?>
             };
 
-            const map = new MapSimulation('mapCanvas', <?= $activeBooking['id'] ?>, 'driver', coordinates);
+            const map = new MapSimulation('mapCanvas', bookingId, 'driver', coordinates);
+
+            const purposeLabels = {
+                quick_stop: 'Quick Stop',
+                friend_pickup: 'Friend Pickup',
+                drop_off: 'Intermediate Drop',
+                other: 'Other Stop'
+            };
+
+            const stopBadges = {
+                pending: 'bg-secondary',
+                arrived: 'bg-warning text-dark',
+                completed: 'bg-success',
+                skipped: 'bg-danger'
+            };
+
+            function escapeHtml(text) {
+                return $('<div>').text(text || '').html();
+            }
+
+            function renderDriverStops(stops, currentStatus) {
+                const section = $('#driverStopsSection');
+                const list = $('#driverStopsList');
+                if (!stops || stops.length === 0) {
+                    section.addClass('d-none');
+                    list.html('');
+                    return;
+                }
+                section.removeClass('d-none');
+                let html = '';
+                stops.forEach(s => {
+                    const purposeLabel = purposeLabels[s.stop_purpose] || 'Stop';
+                    const badgeClass = stopBadges[s.status] || 'bg-secondary';
+                    const friendLine = (s.stop_purpose === 'friend_pickup' && (s.friend_name || s.friend_phone))
+                        ? `<div class="small text-dark mt-1"><i class="bi bi-person-plus-fill text-warning me-1"></i><strong>Friend:</strong> ${escapeHtml(s.friend_name || 'Passenger')}${s.friend_phone ? ` &bull; <a href="tel:${escapeHtml(s.friend_phone)}">${escapeHtml(s.friend_phone)}</a>` : ''}</div>`
+                        : '';
+                    const noteLine = s.stop_note
+                        ? `<div class="small text-muted fst-italic mt-1">"${escapeHtml(s.stop_note)}"</div>`
+                        : '';
+
+                    let actions = '';
+                    if (currentStatus === 'ongoing') {
+                        if (s.status === 'pending') {
+                            actions = `
+                                <div class="d-flex gap-2 mt-2">
+                                    <button type="button" class="btn btn-sm btn-warning fw-semibold driver-stop-action" data-stop-id="${s.id}" data-status="arrived">
+                                        <i class="bi bi-geo-alt-fill me-1"></i>Arrived at Stop
+                                    </button>
+                                    <button type="button" class="btn btn-sm btn-outline-danger driver-stop-action" data-stop-id="${s.id}" data-status="skipped">
+                                        Skip
+                                    </button>
+                                </div>
+                            `;
+                        } else if (s.status === 'arrived') {
+                            const doneText = s.stop_purpose === 'friend_pickup' ? 'Friend Picked Up & Continue' : 'Stop Done & Continue';
+                            actions = `
+                                <div class="d-flex gap-2 mt-2">
+                                    <button type="button" class="btn btn-sm btn-success fw-semibold driver-stop-action" data-stop-id="${s.id}" data-status="completed">
+                                        <i class="bi bi-check2-circle me-1"></i>${doneText}
+                                    </button>
+                                    <button type="button" class="btn btn-sm btn-outline-danger driver-stop-action" data-stop-id="${s.id}" data-status="skipped">
+                                        Skip
+                                    </button>
+                                </div>
+                            `;
+                        }
+                    }
+
+                    html += `
+                        <div class="bg-light border-start border-3 border-warning rounded-2 p-2.5 p-2 mb-2">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <div class="fw-semibold text-dark small">
+                                    Stop #${s.stop_order}: ${escapeHtml(s.stop_location)}
+                                    <span class="badge bg-warning text-dark ms-1" style="font-size:10px;">${escapeHtml(purposeLabel)}</span>
+                                </div>
+                                <span class="badge ${badgeClass}" style="font-size:10px;">${escapeHtml(s.status)}</span>
+                            </div>
+                            ${friendLine}
+                            ${noteLine}
+                            ${actions}
+                        </div>
+                    `;
+                });
+                list.html(html);
+            }
+
+            renderDriverStops(coordinates.stops, rideStatus);
+
+            function syncDriverTripDetails() {
+                $.ajax({
+                    url: 'index.php?controller=booking&action=status&booking_id=' + bookingId,
+                    method: 'GET',
+                    dataType: 'json',
+                    success: function(res) {
+                        if (res.status === 'success') {
+                            if (typeof res.estimated_fare !== 'undefined') {
+                                $('#driver_est_fare').text('₹' + parseFloat(res.estimated_fare).toFixed(2));
+                            }
+                            if (typeof res.distance !== 'undefined') {
+                                $('#driver_est_dist').text(res.distance + ' km');
+                            }
+                            renderDriverStops(res.stops || [], res.booking_status);
+                        }
+                    }
+                });
+            }
+
+            setInterval(syncDriverTripDetails, 3500);
+
+            $(document).on('click', '.driver-stop-action', function() {
+                const btn = $(this);
+                const stopId = btn.data('stop-id');
+                const newStatus = btn.data('status');
+                btn.prop('disabled', true);
+
+                $.ajax({
+                    url: 'index.php?controller=booking&action=updateStopStatus',
+                    method: 'POST',
+                    data: {
+                        booking_id: bookingId,
+                        stop_id: stopId,
+                        stop_status: newStatus,
+                        csrf_token: window.csrfToken
+                    },
+                    dataType: 'json',
+                    success: function(res) {
+                        if (res.status === 'success') {
+                            window.showToast('Stop Updated', res.message, 'success');
+                            renderDriverStops(res.stops || [], 'ongoing');
+                        } else {
+                            window.showToast('Error', res.message, 'danger');
+                            btn.prop('disabled', false);
+                        }
+                    },
+                    error: function() {
+                        window.showToast('Error', 'Unable to update stop status.', 'danger');
+                        btn.prop('disabled', false);
+                    }
+                });
+            });
             
             // OTP Verification
             $('#verifyOtpBtn').on('click', function() {

@@ -21,6 +21,18 @@
                     <span>Route Traveled:</span>
                     <span class="fw-semibold text-dark text-end" style="max-width: 180px;"><?= e($booking['pickup_location']) ?> to <?= e($booking['drop_location']) ?></span>
                 </div>
+                <?php if (!empty($stops)): ?>
+                    <div class="bg-light border-start border-3 border-warning rounded-2 p-2 mb-2 small">
+                        <div class="fw-semibold text-dark mb-1"><i class="bi bi-signpost-split text-warning me-1"></i>Stops (<?= count($stops) ?>):</div>
+                        <?php foreach ($stops as $st): ?>
+                            <div class="text-muted" style="font-size: 11px;">
+                                #<?= intval($st['stop_order']) ?> <?= e($st['stop_location']) ?>
+                                (<?= e(Booking::getStopPurposeLabel($st['stop_purpose'])) ?><?= ($st['stop_purpose'] === 'friend_pickup' && !empty($st['friend_name'])) ? ': ' . e($st['friend_name']) : '' ?>)
+                                &bull; ₹<?= number_format($st['stop_fee'], 2) ?>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
                 <div class="d-flex justify-content-between mb-3 small text-muted">
                     <span>Distance (Simulated):</span>
                     <span class="fw-semibold text-dark"><?= e($booking['distance']) ?> km</span>

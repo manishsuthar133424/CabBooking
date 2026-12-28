@@ -56,17 +56,31 @@
                 <!-- Shared Trip Parameters -->
                 <div class="border-top pt-3 mt-auto">
                     <div class="d-flex justify-content-between mb-2 small text-muted">
-                        <span>Pickup Location:</span>
+                        <span>Pickup (A):</span>
                         <span class="fw-semibold text-dark text-end" style="max-width: 180px;"><?= e($booking['pickup_location']) ?></span>
                     </div>
+
+                    <!-- Dynamic Stops Timeline -->
+                    <div id="stopsTimeline" class="mb-2"></div>
+
                     <div class="d-flex justify-content-between mb-2 small text-muted">
-                        <span>Drop Location:</span>
+                        <span>Drop-off:</span>
                         <span class="fw-semibold text-dark text-end" style="max-width: 180px;"><?= e($booking['drop_location']) ?></span>
+                    </div>
+                    <div class="d-flex justify-content-between mb-1 small text-muted">
+                        <span>Distance:</span>
+                        <span id="val_distance" class="fw-semibold text-dark"><?= e($booking['distance']) ?> km</span>
                     </div>
                     <div class="d-flex justify-content-between mb-3 small text-muted">
                         <span>Estimated Fare:</span>
-                        <span class="fw-bold text-primary">₹<?= number_format($booking['estimated_fare'], 2) ?></span>
+                        <span id="val_estimated_fare" class="fw-bold text-primary">₹<?= number_format($booking['estimated_fare'], 2) ?></span>
                     </div>
+
+                    <?php if ($_SESSION['role'] === 'user' && in_array($booking['status'], ['pending', 'accepted', 'ongoing'])): ?>
+                        <button type="button" id="openAddStopBtn" class="btn btn-outline-warning text-dark w-100 py-2 mb-2 fw-semibold" data-bs-toggle="modal" data-bs-target="#addStopModal">
+                            <i class="bi bi-plus-circle me-1"></i> Add Stop / Friend Pickup
+                        </button>
+                    <?php endif; ?>
 
                     <!-- Cancel button -->
                     <button type="button" id="cancelTripBtn" class="btn btn-outline-danger w-100 py-2.5 d-none">
@@ -80,6 +94,78 @@
     </div>
 </div>
 
+<?php if ($_SESSION['role'] === 'user'): ?>
+<!-- Add Stop Mid-Ride Modal -->
+<div class="modal fade" id="addStopModal" tabindex="-1" aria-labelledby="addStopModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 rounded-4 shadow-lg">
+            <div class="modal-header border-0 bg-light rounded-top-4">
+                <h5 class="modal-title brand-font text-dark" id="addStopModalLabel">
+                    <i class="bi bi-signpost-split text-warning me-2"></i>Add a Stop During Your Ride
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form id="addStopMidRideForm">
+                <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                <input type="hidden" name="booking_id" value="<?= $booking['id'] ?>">
+                <div class="modal-body p-4">
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold text-dark">Stop Location</label>
+                        <select id="mid_stop_select" class="form-select form-control-custom" required>
+                            <option value="" disabled selected>Select stop landmark</option>
+                            <option value="Airport" data-lat="28.5562" data-lng="77.1000">Indira Gandhi Intl Airport (A)</option>
+                            <option value="Metro Station" data-lat="28.6139" data-lng="77.2090">Connaught Place Metro (B)</option>
+                            <option value="Downtown Mall" data-lat="28.6304" data-lng="77.2177">Select Citywalk Mall (C)</option>
+                            <option value="University Campus" data-lat="28.6863" data-lng="77.2218">Delhi University (D)</option>
+                            <option value="IT Park" data-lat="28.5355" data-lng="77.3910">Noida IT Park Sector 62 (E)</option>
+                        </select>
+                        <input type="hidden" name="stop_location" id="mid_stop_location">
+                        <input type="hidden" name="stop_lat" id="mid_stop_lat">
+                        <input type="hidden" name="stop_lng" id="mid_stop_lng">
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold text-dark">Purpose of Stop</label>
+                        <select name="stop_purpose" id="mid_stop_purpose" class="form-select form-control-custom">
+                            <option value="quick_stop">Quick Stop (Waiting / Errand)</option>
+                            <option value="friend_pickup">Friend Pickup (Pick up another rider)</option>
+                            <option value="drop_off">Intermediate Drop-off</option>
+                            <option value="other">Other</option>
+                        </select>
+                    </div>
+
+                    <div id="midFriendFields" class="d-none row g-2 mb-3">
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold text-dark">Friend's Name</label>
+                            <input type="text" name="friend_name" id="mid_friend_name" class="form-control form-control-custom" placeholder="e.g. Rahul">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold text-dark">Friend's Phone</label>
+                            <input type="text" name="friend_phone" id="mid_friend_phone" class="form-control form-control-custom" placeholder="e.g. 9876543210">
+                        </div>
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label fw-semibold text-dark">Note for Driver (Optional)</label>
+                        <input type="text" name="stop_note" id="mid_stop_note" class="form-control form-control-custom" placeholder="e.g. Wait near Gate 2 for 5 mins">
+                    </div>
+
+                    <div class="alert alert-warning small border-0 mb-0 mt-3">
+                        <i class="bi bi-info-circle me-1"></i> Adding a stop adds <strong>₹<?= number_format(Booking::STOP_FEE, 0) ?></strong> plus any extra route distance to your fare.
+                    </div>
+                </div>
+                <div class="modal-footer border-0 bg-light rounded-bottom-4">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                    <button type="submit" id="saveMidStopBtn" class="btn btn-primary-custom">
+                        <i class="bi bi-plus-circle me-1"></i> Add Stop
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
 <!-- Load canvas tracker script -->
 <script src="assets/js/map.js"></script>
 <script>
@@ -91,8 +177,66 @@ $(document).ready(function() {
     const coordinates = {
         pickup: { lat: parseFloat("<?= $booking['pickup_lat'] ?>"), lng: parseFloat("<?= $booking['pickup_lng'] ?>") },
         drop: { lat: parseFloat("<?= $booking['drop_lat'] ?>"), lng: parseFloat("<?= $booking['drop_lng'] ?>") },
-        driver: <?= $driver ? json_encode(['lat' => floatval($driver['latitude']), 'lng' => floatval($driver['longitude'])]) : 'null' ?>
+        driver: <?= $driver ? json_encode(['lat' => floatval($driver['latitude']), 'lng' => floatval($driver['longitude'])]) : 'null' ?>,
+        stops: <?= json_encode($stops ?? []) ?>
     };
+
+    const purposeLabels = {
+        quick_stop: 'Quick Stop',
+        friend_pickup: 'Friend Pickup',
+        drop_off: 'Intermediate Drop',
+        other: 'Other Stop'
+    };
+
+    const stopBadgeClasses = {
+        pending: 'bg-secondary',
+        arrived: 'bg-warning text-dark',
+        completed: 'bg-success',
+        skipped: 'bg-danger'
+    };
+
+    function escapeHtml(text) {
+        return $('<div>').text(text || '').html();
+    }
+
+    function renderStopsTimeline(stops, maxStops) {
+        const container = $('#stopsTimeline');
+        if (!stops || stops.length === 0) {
+            container.html('');
+        } else {
+            let html = '';
+            stops.forEach(s => {
+                const purposeLabel = purposeLabels[s.stop_purpose] || 'Stop';
+                const badgeClass = stopBadgeClasses[s.status] || 'bg-secondary';
+                const friendInfo = (s.stop_purpose === 'friend_pickup' && s.friend_name)
+                    ? `<div class="text-muted" style="font-size:11px;"><i class="bi bi-person-plus"></i> ${escapeHtml(s.friend_name)}${s.friend_phone ? ' (' + escapeHtml(s.friend_phone) + ')' : ''}</div>`
+                    : '';
+                const noteInfo = s.stop_note
+                    ? `<div class="text-muted fst-italic" style="font-size:11px;">"${escapeHtml(s.stop_note)}"</div>`
+                    : '';
+                html += `
+                    <div class="bg-light border-start border-3 border-warning rounded-2 p-2 mb-2 small">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <span class="fw-semibold text-dark">Stop #${s.stop_order}: ${escapeHtml(s.stop_location)}</span>
+                            <span class="badge ${badgeClass}" style="font-size:10px;">${escapeHtml(s.status)}</span>
+                        </div>
+                        <div class="text-warning fw-semibold" style="font-size:11px;">${escapeHtml(purposeLabel)}</div>
+                        ${friendInfo}
+                        ${noteInfo}
+                    </div>
+                `;
+            });
+            container.html(html);
+        }
+
+        if (maxStops && stops && stops.length >= maxStops) {
+            $('#openAddStopBtn').prop('disabled', true).text('Max Stops Reached');
+        } else {
+            $('#openAddStopBtn').prop('disabled', false).html('<i class="bi bi-plus-circle me-1"></i> Add Stop / Friend Pickup');
+        }
+    }
+
+    renderStopsTimeline(coordinates.stops, <?= Booking::MAX_STOPS ?>);
 
     // Instantiate Canvas GPS Simulation
     const tracker = new MapSimulation('mapCanvas', bookingId, role, coordinates);
@@ -166,6 +310,21 @@ $(document).ready(function() {
                         $('#val_vehicle_color').text(res.driver.color);
                         $('#val_plate_number').text(res.driver.plate_number);
                     }
+
+                    // Update distance, fare & stops timeline dynamically
+                    if (typeof res.distance !== 'undefined') {
+                        $('#val_distance').text(res.distance + ' km');
+                    }
+                    if (typeof res.estimated_fare !== 'undefined') {
+                        $('#val_estimated_fare').text('₹' + parseFloat(res.estimated_fare).toFixed(2));
+                    }
+                    if (Array.isArray(res.stops)) {
+                        renderStopsTimeline(res.stops, res.max_stops || 3);
+                    }
+
+                    if (bookingStatus === 'completed' || bookingStatus === 'cancelled') {
+                        $('#openAddStopBtn').addClass('d-none');
+                    }
                 }
             },
             error: function(xhr, status, error) {
@@ -201,6 +360,52 @@ $(document).ready(function() {
                 }
             });
         }
+    });
+
+    // Mid-ride Add Stop modal handlers
+    $('#mid_stop_select').on('change', function() {
+        const opt = $(this).find('option:selected');
+        $('#mid_stop_location').val(opt.val());
+        $('#mid_stop_lat').val(opt.data('lat'));
+        $('#mid_stop_lng').val(opt.data('lng'));
+    });
+
+    $('#mid_stop_purpose').on('change', function() {
+        if ($(this).val() === 'friend_pickup') {
+            $('#midFriendFields').removeClass('d-none');
+        } else {
+            $('#midFriendFields').addClass('d-none');
+            $('#mid_friend_name, #mid_friend_phone').val('');
+        }
+    });
+
+    $('#addStopMidRideForm').on('submit', function(e) {
+        e.preventDefault();
+        const btn = $('#saveMidStopBtn');
+        btn.prop('disabled', true).text('Adding...');
+
+        $.ajax({
+            url: 'index.php?controller=booking&action=addStop',
+            method: 'POST',
+            data: $(this).serialize(),
+            dataType: 'json',
+            success: function(res) {
+                btn.prop('disabled', false).html('<i class="bi bi-plus-circle me-1"></i> Add Stop');
+                if (res.status === 'success') {
+                    window.showToast('Stop Added', res.message + ' Fare updated to ₹' + parseFloat(res.estimated_fare).toFixed(2), 'success');
+                    $('#addStopModal').modal('hide');
+                    $('#addStopMidRideForm')[0].reset();
+                    $('#midFriendFields').addClass('d-none');
+                    updateDetailsPanel();
+                } else {
+                    window.showToast('Cannot Add Stop', res.message, 'danger');
+                }
+            },
+            error: function() {
+                btn.prop('disabled', false).html('<i class="bi bi-plus-circle me-1"></i> Add Stop');
+                window.showToast('Error', 'Unable to reach server.', 'danger');
+            }
+        });
     });
 
     // Cleanup poller on unload

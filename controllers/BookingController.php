@@ -26,6 +26,62 @@ class BookingController {
         include __DIR__ . '/../views/layout/footer.php';
     }
 
+    private function parseStopsFromPost($pickup_loc = '', $drop_loc = '') {
+        $raw = $_POST['stops'] ?? [];
+        if (is_string($raw)) {
+            $decoded = json_decode($raw, true);
+            $raw = is_array($decoded) ? $decoded : [];
+        }
+        if (!is_array($raw)) {
+            return [];
+        }
+
+        $allowedPurposes = ['quick_stop', 'friend_pickup', 'drop_off', 'other'];
+        $clean = [];
+        $seen = [];
+
+        foreach ($raw as $item) {
+            if (count($clean) >= Booking::MAX_STOPS) {
+                break;
+            }
+            if (!is_array($item)) {
+                continue;
+            }
+            $location = trim($item['location'] ?? '');
+            $lat = floatval($item['lat'] ?? 0);
+            $lng = floatval($item['lng'] ?? 0);
+            if ($location === '' || $lat == 0 || $lng == 0) {
+                continue;
+            }
+            if (($pickup_loc !== '' && strcasecmp($location, $pickup_loc) === 0) ||
+                ($drop_loc !== '' && strcasecmp($location, $drop_loc) === 0)) {
+                continue;
+            }
+            $key = strtolower($location);
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+
+            $purpose = trim($item['purpose'] ?? 'quick_stop');
+            if (!in_array($purpose, $allowedPurposes, true)) {
+                $purpose = 'quick_stop';
+            }
+
+            $clean[] = [
+                'location' => $location,
+                'lat' => $lat,
+                'lng' => $lng,
+                'purpose' => $purpose,
+                'friend_name' => trim($item['friend_name'] ?? ''),
+                'friend_phone' => trim($item['friend_phone'] ?? ''),
+                'note' => trim($item['note'] ?? '')
+            ];
+        }
+
+        return $clean;
+    }
+
     // AJAX Endpoint: Estimate Fare
     public function estimate() {
         if (!isset($_SESSION['user_id'])) {
@@ -37,16 +93,15 @@ class BookingController {
         $plng = floatval($_POST['pickup_lng'] ?? 0);
         $dlat = floatval($_POST['drop_lat'] ?? 0);
         $dlng = floatval($_POST['drop_lng'] ?? 0);
+        $pickup_loc = trim($_POST['pickup_location'] ?? '');
+        $drop_loc = trim($_POST['drop_location'] ?? '');
 
         if ($plat == 0 || $plng == 0 || $dlat == 0 || $dlng == 0) {
             json_response('error', 'Please select valid pickup and drop-off locations on the map.');
         }
 
-        // Calculate straight-line distance in kilometers (approx 111.32 km per degree)
-        $distance = sqrt(pow($dlat - $plat, 2) + pow($dlng - $plng, 2)) * 111.32;
-        if ($distance < 0.5) {
-            $distance = 0.5; // Minimum distance
-        }
+        $stops = $this->parseStopsFromPost($pickup_loc, $drop_loc);
+        $distance = $this->bookingModel->calculateRouteDistance($plat, $plng, $dlat, $dlng, $stops);
 
         $rates = $this->bookingModel->getFareRateByType($vehicle_type);
         if (!$rates) {
@@ -55,12 +110,17 @@ class BookingController {
 
         $base = floatval($rates['base_fare']);
         $per_km = floatval($rates['per_km_rate']);
-        $estimated_fare = $base + ($distance * $per_km);
+        $stop_count = count($stops);
+        $stop_fee = $stop_count * Booking::STOP_FEE;
+        $estimated_fare = $base + ($distance * $per_km) + $stop_fee;
 
         json_response('success', 'Estimation successful', [
             'distance' => round($distance, 2),
             'base_fare' => $base,
             'per_km_rate' => $per_km,
+            'stop_count' => $stop_count,
+            'per_stop_fee' => Booking::STOP_FEE,
+            'stop_fee' => round($stop_fee, 2),
             'estimated_fare' => round($estimated_fare, 2)
         ]);
     }
@@ -86,18 +146,24 @@ class BookingController {
             json_response('error', 'Please fill pickup and drop locations.');
         }
 
+        if (strcasecmp($pickup_loc, $drop_loc) === 0) {
+            json_response('error', 'Pick-up and Drop-off locations cannot be identical.');
+        }
+
         // Check if user already has an active ride
         $active = $this->bookingModel->getActiveForUser($user_id);
         if ($active) {
             json_response('error', 'You already have an active ride request.', ['booking_id' => $active['id']]);
         }
 
+        $stops = $this->parseStopsFromPost($pickup_loc, $drop_loc);
+
         // Calculate distance & fare again to verify
-        $distance = sqrt(pow($dlat - $plat, 2) + pow($dlng - $plng, 2)) * 111.32;
-        if ($distance < 0.5) $distance = 0.5;
+        $distance = $this->bookingModel->calculateRouteDistance($plat, $plng, $dlat, $dlng, $stops);
 
         $rates = $this->bookingModel->getFareRateByType($vehicle_type);
-        $estimated_fare = floatval($rates['base_fare']) + ($distance * floatval($rates['per_km_rate']));
+        $stop_fee = count($stops) * Booking::STOP_FEE;
+        $estimated_fare = round(floatval($rates['base_fare']) + ($distance * floatval($rates['per_km_rate'])) + $stop_fee, 2);
 
         // Check if any online approved driver exists
         $drivers = $this->driverModel->getAvailableDrivers($vehicle_type);
@@ -105,7 +171,7 @@ class BookingController {
             json_response('error', 'No online drivers available for ' . ucfirst($vehicle_type) . ' at the moment.');
         }
 
-        $booking_id = $this->bookingModel->create($user_id, $pickup_loc, $drop_loc, $plat, $plng, $dlat, $dlng, $vehicle_type, $distance, $estimated_fare);
+        $booking_id = $this->bookingModel->create($user_id, $pickup_loc, $drop_loc, $plat, $plng, $dlat, $dlng, $vehicle_type, $distance, $estimated_fare, $stops);
 
         if ($booking_id) {
             json_response('success', 'Searching for a driver...', ['booking_id' => $booking_id]);
@@ -142,15 +208,108 @@ class BookingController {
             ];
         }
 
+        $stops = $this->bookingModel->getStopsByBookingId($booking_id);
+
         json_response('success', 'Status retrieved', [
             'booking_id' => $booking['id'],
             'booking_status' => $booking['status'], // Renamed to avoid conflict with response status!
             'payment_status' => $booking['payment_status'],
+            'distance' => floatval($booking['distance']),
             'estimated_fare' => floatval($booking['estimated_fare']),
             'actual_fare' => $booking['actual_fare'] ? floatval($booking['actual_fare']) : null,
             'driver' => $driverDetails,
-            'otp' => $booking['otp'] ?? null
+            'otp' => $booking['otp'] ?? null,
+            'stops' => $stops,
+            'max_stops' => Booking::MAX_STOPS
         ]);
+    }
+
+    // AJAX Endpoint: Rider Adds a Stop Mid-Ride
+    public function addStop() {
+        if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'user') {
+            json_response('error', 'Unauthorized.');
+        }
+
+        verify_csrf($_POST['csrf_token'] ?? '');
+
+        $booking_id = intval($_POST['booking_id'] ?? 0);
+        $booking = $this->bookingModel->findById($booking_id);
+
+        if (!$booking || intval($booking['user_id']) !== intval($_SESSION['user_id'])) {
+            json_response('error', 'Invalid booking.');
+        }
+
+        $location = trim($_POST['stop_location'] ?? '');
+        $lat = floatval($_POST['stop_lat'] ?? 0);
+        $lng = floatval($_POST['stop_lng'] ?? 0);
+        $purpose = trim($_POST['stop_purpose'] ?? 'quick_stop');
+        $friend_name = trim($_POST['friend_name'] ?? '');
+        $friend_phone = trim($_POST['friend_phone'] ?? '');
+        $note = trim($_POST['stop_note'] ?? '');
+
+        if ($location === '' || $lat == 0 || $lng == 0) {
+            json_response('error', 'Please select a valid stop location.');
+        }
+
+        if (strcasecmp($location, $booking['pickup_location']) === 0 || strcasecmp($location, $booking['drop_location']) === 0) {
+            json_response('error', 'Stop location cannot be the same as pick-up or drop-off location.');
+        }
+
+        $existingStops = $this->bookingModel->getStopsByBookingId($booking_id);
+        foreach ($existingStops as $es) {
+            if (strcasecmp($es['stop_location'], $location) === 0 && $es['status'] !== 'skipped') {
+                json_response('error', 'This stop is already added to your ride.');
+            }
+        }
+
+        $allowedPurposes = ['quick_stop', 'friend_pickup', 'drop_off', 'other'];
+        if (!in_array($purpose, $allowedPurposes, true)) {
+            $purpose = 'quick_stop';
+        }
+
+        $result = $this->bookingModel->addStopMidRide($booking_id, [
+            'location' => $location,
+            'lat' => $lat,
+            'lng' => $lng,
+            'purpose' => $purpose,
+            'friend_name' => $friend_name,
+            'friend_phone' => $friend_phone,
+            'note' => $note
+        ]);
+
+        if ($result['ok']) {
+            json_response('success', 'Stop added to your ride!', [
+                'distance' => $result['distance'],
+                'estimated_fare' => $result['estimated_fare'],
+                'stops' => $result['stops']
+            ]);
+        } else {
+            json_response('error', $result['message'] ?? 'Could not add stop.');
+        }
+    }
+
+    // AJAX Endpoint: Driver Updates Stop Status (arrived / completed / skipped)
+    public function updateStopStatus() {
+        if (!isset($_SESSION['driver_id']) || $_SESSION['role'] !== 'driver') {
+            json_response('error', 'Unauthorized.');
+        }
+
+        verify_csrf($_POST['csrf_token'] ?? '');
+
+        $booking_id = intval($_POST['booking_id'] ?? 0);
+        $stop_id = intval($_POST['stop_id'] ?? 0);
+        $new_status = trim($_POST['stop_status'] ?? '');
+
+        if ($booking_id == 0 || $stop_id == 0) {
+            json_response('error', 'Invalid stop parameters.');
+        }
+
+        if ($this->bookingModel->updateStopStatus($booking_id, $stop_id, $_SESSION['driver_id'], $new_status)) {
+            $stops = $this->bookingModel->getStopsByBookingId($booking_id);
+            json_response('success', 'Stop status updated to ' . ucfirst($new_status) . '.', ['stops' => $stops]);
+        } else {
+            json_response('error', 'Failed to update stop status.');
+        }
     }
 
     // AJAX Endpoint: Driver Accepts Ride
@@ -290,12 +449,14 @@ class BookingController {
         $user = $this->userModel->findById($booking['user_id']);
         $driver = $booking['driver_id'] ? $this->driverModel->findById($booking['driver_id']) : null;
         $vehicle = $booking['driver_id'] ? $this->vehicleModel->findByDriverId($booking['driver_id']) : null;
+        $stops = $this->bookingModel->getStopsByBookingId($booking_id);
 
         $this->render('booking/tracking', [
             'booking' => $booking,
             'user' => $user,
             'driver' => $driver,
-            'vehicle' => $vehicle
+            'vehicle' => $vehicle,
+            'stops' => $stops
         ], 'Live Trip Tracking');
     }
 
@@ -322,10 +483,12 @@ class BookingController {
         }
 
         $driver = $booking['driver_id'] ? $this->driverModel->findById($booking['driver_id']) : null;
+        $stops = $this->bookingModel->getStopsByBookingId($booking_id);
 
         $this->render('booking/payment', [
             'booking' => $booking,
-            'driver' => $driver
+            'driver' => $driver,
+            'stops' => $stops
         ], 'Payment Gateway Gateway');
     }
 

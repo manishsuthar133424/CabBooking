@@ -30,7 +30,7 @@
                         
                         <!-- Pick-up Location -->
                         <div class="mb-3">
-                            <label class="form-label fw-semibold text-dark">Pick-up Landmark</label>
+                            <label class="form-label fw-semibold text-dark">Pick-up Landmark (A)</label>
                             <select id="pickup_select" class="form-select form-control-custom" required>
                                 <option value="" disabled selected>Select pick-up point</option>
                                 <option value="Airport" data-lat="28.5562" data-lng="77.1000">Indira Gandhi Intl Airport (A)</option>
@@ -44,9 +44,26 @@
                             <input type="hidden" name="pickup_lng" id="pickup_lng">
                         </div>
 
+                        <!-- Intermediate Stops (Optional: Quick Stop / Friend Pickup) -->
+                        <div class="mb-3">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <label class="form-label fw-semibold text-dark mb-0 small">
+                                    <i class="bi bi-signpost-split text-warning me-1"></i>Stops in Between (Optional)
+                                </label>
+                                <button type="button" id="addStopBtn" class="btn btn-sm btn-outline-primary py-1 px-2">
+                                    <i class="bi bi-plus-circle me-1"></i>Add Stop
+                                </button>
+                            </div>
+                            <div id="stopsContainer"></div>
+                            <input type="hidden" name="stops" id="stops_json" value="[]">
+                            <div class="form-text small text-muted" style="font-size: 11px;">
+                                Need a quick stop or picking up a friend on the way? Add up to 3 stops (₹<?= number_format(Booking::STOP_FEE, 0) ?>/stop).
+                            </div>
+                        </div>
+
                         <!-- Drop-off Location -->
                         <div class="mb-3">
-                            <label class="form-label fw-semibold text-dark">Drop-off Landmark</label>
+                            <label class="form-label fw-semibold text-dark">Drop-off Landmark (Destination)</label>
                             <select id="drop_select" class="form-select form-control-custom" required>
                                 <option value="" disabled selected>Select drop-off point</option>
                                 <option value="Airport" data-lat="28.5562" data-lng="77.1000">Indira Gandhi Intl Airport (A)</option>
@@ -98,9 +115,13 @@
                                 <span>Base Fare Rate:</span>
                                 <span id="est_base" class="fw-semibold text-dark">₹0.00</span>
                             </div>
-                            <div class="d-flex justify-content-between mb-2 small text-muted">
+                            <div class="d-flex justify-content-between mb-1 small text-muted">
                                 <span>Rate / KM:</span>
                                 <span id="est_per_km" class="fw-semibold text-dark">₹0.00</span>
+                            </div>
+                            <div id="est_stop_fee_row" class="d-flex justify-content-between mb-2 small text-muted d-none">
+                                <span id="est_stop_fee_label">Stop Fee (0 stop):</span>
+                                <span id="est_stop_fee" class="fw-semibold text-warning">₹0.00</span>
                             </div>
                             <div class="d-flex justify-content-between border-top pt-2">
                                 <span class="fw-bold text-dark">Estimated Fare:</span>
@@ -159,6 +180,131 @@
 <!-- Script for pre-booking landmark drawing and estimate triggers -->
 <script>
 $(document).ready(function() {
+    const MAX_STOPS = <?= Booking::MAX_STOPS ?>;
+    const stopOptionsHtml = `
+        <option value="" disabled selected>Select stop point</option>
+        <option value="Airport" data-lat="28.5562" data-lng="77.1000">Indira Gandhi Intl Airport (A)</option>
+        <option value="Metro Station" data-lat="28.6139" data-lng="77.2090">Connaught Place Metro (B)</option>
+        <option value="Downtown Mall" data-lat="28.6304" data-lng="77.2177">Select Citywalk Mall (C)</option>
+        <option value="University Campus" data-lat="28.6863" data-lng="77.2218">Delhi University (D)</option>
+        <option value="IT Park" data-lat="28.5355" data-lng="77.3910">Noida IT Park Sector 62 (E)</option>
+    `;
+
+    // Helper: Collect current stop entries from DOM and sync hidden #stops_json
+    function collectStops() {
+        const stops = [];
+        $('#stopsContainer .stop-row').each(function() {
+            const sel = $(this).find('.stop-select option:selected');
+            const loc = sel.val() || '';
+            const lat = parseFloat(sel.data('lat') || 0);
+            const lng = parseFloat(sel.data('lng') || 0);
+            const purpose = $(this).find('.stop-purpose').val() || 'quick_stop';
+            const friend_name = $(this).find('.stop-friend-name').val()?.trim() || '';
+            const friend_phone = $(this).find('.stop-friend-phone').val()?.trim() || '';
+            const note = $(this).find('.stop-note').val()?.trim() || '';
+
+            if (loc && lat && lng) {
+                stops.push({ location: loc, lat, lng, purpose, friend_name, friend_phone, note });
+            }
+        });
+        $('#stops_json').val(JSON.stringify(stops));
+        return stops;
+    }
+
+    function renumberStops() {
+        $('#stopsContainer .stop-row').each(function(idx) {
+            $(this).find('.stop-badge-label').text(`Stop #${idx + 1}`);
+        });
+        $('#addStopBtn').prop('disabled', $('#stopsContainer .stop-row').length >= MAX_STOPS);
+    }
+
+    function invalidateEstimate() {
+        $('#fareEstimateContainer').addClass('d-none');
+        $('#bookCabBtn').prop('disabled', true);
+    }
+
+    // Add Stop Row
+    $('#addStopBtn').on('click', function() {
+        if ($('#stopsContainer .stop-row').length >= MAX_STOPS) {
+            window.showToast('Limit Reached', `You can add up to ${MAX_STOPS} stops per ride.`, 'warning');
+            return;
+        }
+
+        const idx = $('#stopsContainer .stop-row').length + 1;
+        const html = `
+            <div class="stop-row bg-light border rounded-3 p-2.5 mb-2 p-2">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="badge bg-warning text-dark stop-badge-label">Stop #${idx}</span>
+                    <button type="button" class="btn btn-sm btn-link text-danger p-0 remove-stop-btn" title="Remove Stop">
+                        <i class="bi bi-x-circle-fill fs-6"></i>
+                    </button>
+                </div>
+                <div class="mb-2">
+                    <select class="form-select form-select-sm stop-select" required>
+                        ${stopOptionsHtml}
+                    </select>
+                </div>
+                <div class="mb-2">
+                    <select class="form-select form-select-sm stop-purpose">
+                        <option value="quick_stop">Quick Stop (Wait / Errand)</option>
+                        <option value="friend_pickup">Friend Pickup (Add Passenger)</option>
+                        <option value="drop_off">Intermediate Drop-off</option>
+                        <option value="other">Other Stop</option>
+                    </select>
+                </div>
+                <div class="friend-fields d-none row g-1 mb-2">
+                    <div class="col-6">
+                        <input type="text" class="form-control form-control-sm stop-friend-name" placeholder="Friend's Name">
+                    </div>
+                    <div class="col-6">
+                        <input type="text" class="form-control form-control-sm stop-friend-phone" placeholder="Friend's Phone">
+                    </div>
+                </div>
+                <input type="text" class="form-control form-control-sm stop-note" placeholder="Optional note (e.g. Wait near Gate 2)">
+            </div>
+        `;
+        $('#stopsContainer').append(html);
+        renumberStops();
+        invalidateEstimate();
+        collectStops();
+    });
+
+    // Remove Stop Row
+    $(document).on('click', '.remove-stop-btn', function() {
+        $(this).closest('.stop-row').remove();
+        renumberStops();
+        collectStops();
+        invalidateEstimate();
+        drawLocations();
+    });
+
+    // Toggle Friend Pickup fields
+    $(document).on('change', '.stop-purpose', function() {
+        const row = $(this).closest('.stop-row');
+        if ($(this).val() === 'friend_pickup') {
+            row.find('.friend-fields').removeClass('d-none');
+        } else {
+            row.find('.friend-fields').addClass('d-none');
+            row.find('.stop-friend-name, .stop-friend-phone').val('');
+        }
+        collectStops();
+        drawLocations();
+    });
+
+    // Stop location / details change
+    $(document).on('change input', '.stop-select, .stop-friend-name, .stop-friend-phone, .stop-note', function() {
+        collectStops();
+        if ($(this).hasClass('stop-select')) {
+            invalidateEstimate();
+            drawLocations();
+        }
+    });
+
+    // Keep #stops_json synced right before form submits
+    $('#bookingForm').on('submit', function() {
+        collectStops();
+    });
+
     // 1. Synchronize Dropdown selection values
     function updateCoordinateInputs(type) {
         const select = $(`#${type}_select option:selected`);
@@ -168,6 +314,7 @@ $(document).ready(function() {
         $(`#${type}_lat`).val(select.data('lat'));
         $(`#${type}_lng`).val(select.data('lng'));
         
+        invalidateEstimate();
         drawLocations();
     }
 
@@ -205,15 +352,45 @@ $(document).ready(function() {
             return;
         }
 
+        // Validate stop rows
+        let stopError = null;
+        const seenStops = new Set();
+        $('#stopsContainer .stop-row').each(function(idx) {
+            const loc = $(this).find('.stop-select').val();
+            if (!loc) {
+                stopError = `Please select a landmark for Stop #${idx + 1} or remove it.`;
+                return false;
+            }
+            if (loc === pickup_val || loc === drop_val) {
+                stopError = `Stop #${idx + 1} cannot be the same as Pick-up or Drop-off location.`;
+                return false;
+            }
+            if (seenStops.has(loc)) {
+                stopError = `Duplicate stop selected: ${loc}.`;
+                return false;
+            }
+            seenStops.add(loc);
+        });
+
+        if (stopError) {
+            window.showToast('Stop Validation Error', stopError, 'warning');
+            return;
+        }
+
+        const stops = collectStops();
+
         $.ajax({
             url: 'index.php?controller=booking&action=estimate',
             method: 'POST',
             data: {
                 vehicle_type: $('#vehicle_type').val(),
+                pickup_location: pickup_val,
+                drop_location: drop_val,
                 pickup_lat: $('#pickup_lat').val(),
                 pickup_lng: $('#pickup_lng').val(),
                 drop_lat: $('#drop_lat').val(),
-                drop_lng: $('#drop_lng').val()
+                drop_lng: $('#drop_lng').val(),
+                stops: JSON.stringify(stops)
             },
             dataType: 'json',
             success: function(res) {
@@ -221,6 +398,13 @@ $(document).ready(function() {
                     $('#est_distance').text(res.distance + ' km');
                     $('#est_base').text('₹' + res.base_fare.toFixed(2));
                     $('#est_per_km').text('₹' + res.per_km_rate.toFixed(2));
+                    if (res.stop_count > 0) {
+                        $('#est_stop_fee_label').text(`Stop Fee (${res.stop_count} × ₹${res.per_stop_fee}):`);
+                        $('#est_stop_fee').text('₹' + res.stop_fee.toFixed(2));
+                        $('#est_stop_fee_row').removeClass('d-none');
+                    } else {
+                        $('#est_stop_fee_row').addClass('d-none');
+                    }
                     $('#est_total').text('₹' + res.estimated_fare.toFixed(2));
 
                     $('#fareEstimateContainer').removeClass('d-none');
@@ -262,20 +446,26 @@ $(document).ready(function() {
             ctx.lineTo(500, 120);
             ctx.stroke();
 
-            // Highlight selected route if both exist
+            // Highlight selected route A -> S1 -> ... -> Drop
             const pickupKey = $('#pickup_select').val();
             const dropKey = $('#drop_select').val();
+            const stops = collectStops();
 
             if (pickupKey && dropKey && pickupKey !== dropKey) {
-                const pt1 = landmarks[pickupKey];
-                const pt2 = landmarks[dropKey];
+                const routeNodes = [landmarks[pickupKey]];
+                stops.forEach(s => {
+                    if (landmarks[s.location]) routeNodes.push(landmarks[s.location]);
+                });
+                routeNodes.push(landmarks[dropKey]);
                 
                 ctx.lineWidth = 4;
                 ctx.strokeStyle = '#3b82f6';
-                ctx.setLineDash([4, 4]);
+                ctx.setLineDash([6, 4]);
                 ctx.beginPath();
-                ctx.moveTo(pt1.x, pt1.y);
-                ctx.lineTo(pt2.x, pt2.y);
+                ctx.moveTo(routeNodes[0].x, routeNodes[0].y);
+                for (let i = 1; i < routeNodes.length; i++) {
+                    ctx.lineTo(routeNodes[i].x, routeNodes[i].y);
+                }
                 ctx.stroke();
                 ctx.setLineDash([]);
             }
@@ -297,6 +487,30 @@ $(document).ready(function() {
                 ctx.textAlign = 'center';
                 ctx.fillText(lm.label, lm.x, lm.y - 12);
             }
+
+            // Draw numbered Stop badges on top of stop landmarks
+            stops.forEach((s, idx) => {
+                const lm = landmarks[s.location];
+                if (!lm) return;
+                ctx.beginPath();
+                ctx.arc(lm.x, lm.y, 11, 0, 2 * Math.PI);
+                ctx.fillStyle = '#f59e0b';
+                ctx.fill();
+                ctx.strokeStyle = '#1e293b';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+                ctx.fillStyle = '#1e293b';
+                ctx.font = 'bold 9px Arial';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('S' + (idx + 1), lm.x, lm.y);
+                ctx.textBaseline = 'alphabetic';
+                if (s.purpose === 'friend_pickup') {
+                    ctx.fillStyle = '#b45309';
+                    ctx.font = 'bold 9px Inter';
+                    ctx.fillText('Friend Pickup', lm.x, lm.y + 20);
+                }
+            });
         }
         
         drawLocations();

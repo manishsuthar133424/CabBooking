@@ -38,6 +38,17 @@
                                 </td>
                                 <td>
                                     <div class="small"><i class="bi bi-geo-alt text-success"></i> <strong>From:</strong> <?= e($ride['pickup_location']) ?></div>
+                                    <?php if (!empty($ride['stops'])): ?>
+                                        <?php foreach ($ride['stops'] as $st): ?>
+                                            <div class="small mt-1 ps-2 border-start border-2 border-warning" style="font-size: 11px;">
+                                                <i class="bi bi-signpost-split text-warning"></i> <strong>Stop #<?= intval($st['stop_order']) ?>:</strong> <?= e($st['stop_location']) ?>
+                                                <span class="badge bg-warning text-dark ms-1" style="font-size: 9px;"><?= e(Booking::getStopPurposeLabel($st['stop_purpose'])) ?></span>
+                                                <?php if ($st['stop_purpose'] === 'friend_pickup' && !empty($st['friend_name'])): ?>
+                                                    <span class="text-muted">(<?= e($st['friend_name']) ?>)</span>
+                                                <?php endif; ?>
+                                            </div>
+                                        <?php endforeach; ?>
+                                    <?php endif; ?>
                                     <div class="small mt-1"><i class="bi bi-geo-alt text-danger"></i> <strong>To:</strong> <?= e($ride['drop_location']) ?></div>
                                     <div class="text-muted mt-1" style="font-size: 11px;">Distance: <?= e($ride['distance']) ?> km</div>
                                 </td>

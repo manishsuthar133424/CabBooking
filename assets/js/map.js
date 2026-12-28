@@ -9,10 +9,12 @@ class MapSimulation {
         this.bookingId = bookingId;
         this.role = role; // 'user' or 'driver'
         
-        // Coordinates: pickup {lat, lng}, drop {lat, lng}, driver {lat, lng}
+        // Coordinates: pickup {lat, lng}, drop {lat, lng}, driver {lat, lng}, stops []
         this.pickup = coordinates.pickup;
         this.drop = coordinates.drop;
         this.driver = coordinates.driver || { lat: coordinates.pickup.lat + 0.01, lng: coordinates.pickup.lng - 0.01 };
+        this.stops = Array.isArray(coordinates.stops) ? coordinates.stops : [];
+        this.lastStopsSignature = JSON.stringify(this.stops.map(s => [s.id, s.stop_lat, s.stop_lng, s.status]));
         
         this.status = 'pending';
         this.routePoints = [];
@@ -52,12 +54,21 @@ class MapSimulation {
         }
     }
 
+    getBoundsPoints() {
+        const points = [this.pickup, this.drop, this.driver];
+        this.stops.forEach(s => {
+            const slat = parseFloat(s.stop_lat ?? s.lat ?? 0);
+            const slng = parseFloat(s.stop_lng ?? s.lng ?? 0);
+            if (slat && slng) {
+                points.push({ lat: slat, lng: slng });
+            }
+        });
+        return points;
+    }
+
     // Convert GPS coordinates to local Canvas pixels
     gpsToPixel(lat, lng) {
-        // Find boundaries
-        // Delhi: lat ~ 28.6, lng ~ 77.2
-        // We calculate bounds using pickup, drop, and driver locations with padding
-        const points = [this.pickup, this.drop, this.driver];
+        const points = this.getBoundsPoints();
         const lats = points.map(p => p.lat);
         const lngs = points.map(p => p.lng);
         
@@ -108,9 +119,19 @@ class MapSimulation {
         return points;
     }
 
+    // Generate multi-leg path across an ordered list of GPS waypoints
+    generateMultiStopPath(waypoints) {
+        let allPoints = [];
+        for (let i = 0; i < waypoints.length - 1; i++) {
+            const leg = this.generatePath(waypoints[i], waypoints[i + 1]);
+            allPoints = allPoints.concat(i === 0 ? leg : leg.slice(1));
+        }
+        return allPoints;
+    }
+
     // Convert local canvas pixels back to mock GPS coordinates
     pixelToGps(x, y) {
-        const points = [this.pickup, this.drop, this.driver];
+        const points = this.getBoundsPoints();
         const lats = points.map(p => p.lat);
         const lngs = points.map(p => p.lng);
         
@@ -174,11 +195,16 @@ class MapSimulation {
         const driverPixel = this.gpsToPixel(this.driver.lat, this.driver.lng);
 
         // 3. Draw route line if active (accepted/ongoing)
+        const activeStops = this.stops.filter(s => s.status !== 'skipped');
         if (this.status === 'ongoing') {
             ctx.lineWidth = 4;
             ctx.strokeStyle = '#3b82f6';
             ctx.beginPath();
             ctx.moveTo(pickupPixel.x, pickupPixel.y);
+            activeStops.forEach(s => {
+                const sp = this.gpsToPixel(parseFloat(s.stop_lat), parseFloat(s.stop_lng));
+                ctx.lineTo(sp.x, sp.y);
+            });
             ctx.lineTo(dropPixel.x, dropPixel.y);
             ctx.stroke();
         } else if (this.status === 'accepted') {
@@ -188,14 +214,38 @@ class MapSimulation {
             ctx.moveTo(driverPixel.x, driverPixel.y);
             ctx.lineTo(pickupPixel.x, pickupPixel.y);
             ctx.stroke();
+        } else if (activeStops.length > 0) {
+            // Show dashed planned route preview while pending
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = '#60a5fa';
+            ctx.setLineDash([6, 4]);
+            ctx.beginPath();
+            ctx.moveTo(pickupPixel.x, pickupPixel.y);
+            activeStops.forEach(s => {
+                const sp = this.gpsToPixel(parseFloat(s.stop_lat), parseFloat(s.stop_lng));
+                ctx.lineTo(sp.x, sp.y);
+            });
+            ctx.lineTo(dropPixel.x, dropPixel.y);
+            ctx.stroke();
+            ctx.setLineDash([]);
         }
 
         // 4. Draw Markers
         // Pickup Marker (Green Pin)
         this.drawPin(pickupPixel.x, pickupPixel.y, '#10b981', 'A');
+
+        // Intermediate Stop Markers (Amber / Green / Grey)
+        this.stops.forEach(s => {
+            const sp = this.gpsToPixel(parseFloat(s.stop_lat), parseFloat(s.stop_lng));
+            let pinColor = '#f59e0b';
+            if (s.status === 'completed') pinColor = '#10b981';
+            if (s.status === 'skipped') pinColor = '#94a3b8';
+            this.drawPin(sp.x, sp.y, pinColor, 'S' + s.stop_order);
+        });
         
         // Drop Marker (Red Pin)
-        this.drawPin(dropPixel.x, dropPixel.y, '#ef4444', 'B');
+        const dropLabel = this.stops.length > 0 ? String.fromCharCode(66 + this.stops.length) : 'B';
+        this.drawPin(dropPixel.x, dropPixel.y, '#ef4444', dropLabel);
 
         // Cab Indicator
         this.drawCab(driverPixel.x, driverPixel.y);
@@ -271,18 +321,37 @@ class MapSimulation {
                     if (res.status === 'success') {
                         const newStatus = res.booking_status; // Use booking_status from response!
                         const driverLoc = res.driver;
+                        const newStops = Array.isArray(res.stops) ? res.stops : [];
+                        const newSig = JSON.stringify(newStops.map(s => [s.id, s.stop_lat, s.stop_lng, s.status]));
+                        const stopsChanged = newSig !== this.lastStopsSignature;
 
-                        // Detect state transitions
-                        if (newStatus !== this.status) {
+                        if (stopsChanged) {
+                            this.stops = newStops;
+                            this.lastStopsSignature = newSig;
+                        }
+
+                        // Detect state transitions or mid-ride stop additions
+                        if (newStatus !== this.status || (stopsChanged && this.status === 'ongoing')) {
+                            const statusChanged = newStatus !== this.status;
                             this.status = newStatus;
-                            this.currentStep = 0;
+                            if (statusChanged) {
+                                this.currentStep = 0;
+                            }
                             
                             // Rebuild animation path on state transition
                             if (this.role === 'driver') {
                                 if (this.status === 'accepted') {
                                     this.routePoints = this.generatePath(this.driver, this.pickup);
                                 } else if (this.status === 'ongoing') {
-                                    this.routePoints = this.generatePath(this.pickup, this.drop);
+                                    const waypoints = [this.pickup];
+                                    this.stops.filter(s => s.status !== 'skipped').forEach(s => {
+                                        waypoints.push({ lat: parseFloat(s.stop_lat), lng: parseFloat(s.stop_lng) });
+                                    });
+                                    waypoints.push(this.drop);
+                                    this.routePoints = this.generateMultiStopPath(waypoints);
+                                    if (this.currentStep >= this.routePoints.length) {
+                                        this.currentStep = Math.max(0, this.routePoints.length - 1);
+                                    }
                                 }
                             }
                         }

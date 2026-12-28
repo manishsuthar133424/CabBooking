@@ -4,9 +4,48 @@
 
 class Booking {
     private $db;
+    public const STOP_FEE = 20.00;
+    public const MAX_STOPS = 3;
 
     public function __construct($db) {
         $this->db = $db;
+    }
+
+    // Calculate total route distance across Pickup -> Stops... -> Drop (km)
+    public function calculateRouteDistance($pickup_lat, $pickup_lng, $drop_lat, $drop_lng, $stops = []) {
+        $points = [
+            ['lat' => floatval($pickup_lat), 'lng' => floatval($pickup_lng)]
+        ];
+        foreach ($stops as $stop) {
+            $slat = floatval($stop['lat'] ?? $stop['stop_lat'] ?? 0);
+            $slng = floatval($stop['lng'] ?? $stop['stop_lng'] ?? 0);
+            if ($slat != 0 && $slng != 0) {
+                $points[] = ['lat' => $slat, 'lng' => $slng];
+            }
+        }
+        $points[] = ['lat' => floatval($drop_lat), 'lng' => floatval($drop_lng)];
+
+        $total = 0.0;
+        for ($i = 0; $i < count($points) - 1; $i++) {
+            $dlat = $points[$i + 1]['lat'] - $points[$i]['lat'];
+            $dlng = $points[$i + 1]['lng'] - $points[$i]['lng'];
+            $total += sqrt(pow($dlat, 2) + pow($dlng, 2)) * 111.32;
+        }
+        if ($total < 0.5) {
+            $total = 0.5;
+        }
+        return round($total, 2);
+    }
+
+    // Get human-readable label for stop purpose
+    public static function getStopPurposeLabel($purpose) {
+        $map = [
+            'quick_stop' => 'Quick Stop',
+            'friend_pickup' => 'Friend Pickup',
+            'drop_off' => 'Intermediate Drop',
+            'other' => 'Other Stop'
+        ];
+        return $map[$purpose] ?? 'Stop';
     }
 
     // 1. Get current fare rates
@@ -22,12 +61,16 @@ class Booking {
     }
 
     public function updateFareRate($vehicle_type, $base_fare, $per_km_rate) {
-        $stmt = $this->db->prepare("UPDATE fare_rates SET base_fare = ?, per_km_rate = ? WHERE vehicle_type = ?");
-        return $stmt->execute([$base_fare, $per_km_rate, $vehicle_type]);
+        $stmt = $this->db->prepare("
+            INSERT INTO fare_rates (vehicle_type, base_fare, per_km_rate)
+            VALUES (?, ?, ?)
+            ON DUPLICATE KEY UPDATE base_fare = VALUES(base_fare), per_km_rate = VALUES(per_km_rate)
+        ");
+        return $stmt->execute([$vehicle_type, $base_fare, $per_km_rate]);
     }
 
     // 2. Create booking and broadcast to available drivers
-    public function create($user_id, $pickup_loc, $drop_loc, $pickup_lat, $pickup_lng, $drop_lat, $drop_lng, $vehicle_type, $distance, $estimated_fare) {
+    public function create($user_id, $pickup_loc, $drop_loc, $pickup_lat, $pickup_lng, $drop_lat, $drop_lng, $vehicle_type, $distance, $estimated_fare, $stops = []) {
         try {
             $this->db->beginTransaction();
 
@@ -42,6 +85,29 @@ class Booking {
             $stmt->execute([$user_id, $pickup_loc, $drop_loc, $pickup_lat, $pickup_lng, $drop_lat, $drop_lng, $vehicle_type, $distance, $estimated_fare, $otp]);
             $booking_id = $this->db->lastInsertId();
 
+            // Insert intermediate stops if any
+            if (!empty($stops)) {
+                $stopStmt = $this->db->prepare("
+                    INSERT INTO booking_stops (booking_id, stop_order, stop_location, stop_lat, stop_lng, stop_purpose, friend_name, friend_phone, stop_note, stop_fee, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+                ");
+                $order = 1;
+                foreach ($stops as $stop) {
+                    $stopStmt->execute([
+                        $booking_id,
+                        $order++,
+                        $stop['location'],
+                        $stop['lat'],
+                        $stop['lng'],
+                        $stop['purpose'],
+                        $stop['friend_name'] ?: null,
+                        $stop['friend_phone'] ?: null,
+                        $stop['note'] ?: null,
+                        self::STOP_FEE
+                    ]);
+                }
+            }
+
             // Find all available online drivers of this vehicle type
             $driverStmt = $this->db->prepare("
                 SELECT d.id 
@@ -52,6 +118,12 @@ class Booking {
             $driverStmt->execute([$vehicle_type]);
             $drivers = $driverStmt->fetchAll();
 
+            $stopSummary = '';
+            if (!empty($stops)) {
+                $stopCount = count($stops);
+                $stopSummary = " with {$stopCount} stop" . ($stopCount > 1 ? 's' : '');
+            }
+
             // Broadcast request to all matching drivers
             if (!empty($drivers)) {
                 $reqStmt = $this->db->prepare("INSERT INTO booking_requests (booking_id, driver_id, status) VALUES (?, ?, 'pending')");
@@ -59,7 +131,7 @@ class Booking {
                     $reqStmt->execute([$booking_id, $driver['id']]);
                     
                     // Create notification for driver
-                    create_notification($this->db, "New Ride Request", "You have a new ride request from {$pickup_loc} to {$drop_loc}.", "driver", $driver['id']);
+                    create_notification($this->db, "New Ride Request", "You have a new ride request from {$pickup_loc} to {$drop_loc}{$stopSummary}.", "driver", $driver['id']);
                 }
             }
 
@@ -72,6 +144,179 @@ class Booking {
             $this->db->rollBack();
             return false;
         }
+    }
+
+    // 2b. Get ordered stops for a booking
+    public function getStopsByBookingId($booking_id) {
+        $stmt = $this->db->prepare("
+            SELECT * FROM booking_stops
+            WHERE booking_id = ?
+            ORDER BY stop_order ASC, id ASC
+        ");
+        $stmt->execute([$booking_id]);
+        return $stmt->fetchAll();
+    }
+
+    // 2c. Batch-fetch stops keyed by booking_id
+    public function getStopsMapByBookingIds($booking_ids) {
+        if (empty($booking_ids)) {
+            return [];
+        }
+        $placeholders = implode(',', array_fill(0, count($booking_ids), '?'));
+        $stmt = $this->db->prepare("
+            SELECT * FROM booking_stops
+            WHERE booking_id IN ($placeholders)
+            ORDER BY booking_id ASC, stop_order ASC, id ASC
+        ");
+        $stmt->execute(array_values($booking_ids));
+        $map = [];
+        foreach ($stmt->fetchAll() as $row) {
+            $map[$row['booking_id']][] = $row;
+        }
+        return $map;
+    }
+
+    private function attachStopsToList($rows, $idKey = 'id') {
+        if (empty($rows)) {
+            return $rows;
+        }
+        $ids = array_column($rows, $idKey);
+        $stopsMap = $this->getStopsMapByBookingIds($ids);
+        foreach ($rows as &$row) {
+            $row['stops'] = $stopsMap[$row[$idKey]] ?? [];
+        }
+        return $rows;
+    }
+
+    // 2d. Add a stop to an active booking (mid-ride or before pickup)
+    public function addStopMidRide($booking_id, $stop) {
+        try {
+            $this->db->beginTransaction();
+
+            $bookingStmt = $this->db->prepare("SELECT * FROM bookings WHERE id = ? FOR UPDATE");
+            $bookingStmt->execute([$booking_id]);
+            $booking = $bookingStmt->fetch();
+
+            if (!$booking || !in_array($booking['status'], ['pending', 'accepted', 'ongoing'])) {
+                $this->db->rollBack();
+                return ['ok' => false, 'message' => 'Stops can only be added to an active ride.'];
+            }
+
+            $existingStops = $this->getStopsByBookingId($booking_id);
+            if (count($existingStops) >= self::MAX_STOPS) {
+                $this->db->rollBack();
+                return ['ok' => false, 'message' => 'Maximum of ' . self::MAX_STOPS . ' stops allowed per ride.'];
+            }
+
+            $nextOrder = count($existingStops) + 1;
+            $insertStmt = $this->db->prepare("
+                INSERT INTO booking_stops (booking_id, stop_order, stop_location, stop_lat, stop_lng, stop_purpose, friend_name, friend_phone, stop_note, stop_fee, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+            ");
+            $insertStmt->execute([
+                $booking_id,
+                $nextOrder,
+                $stop['location'],
+                $stop['lat'],
+                $stop['lng'],
+                $stop['purpose'],
+                $stop['friend_name'] ?: null,
+                $stop['friend_phone'] ?: null,
+                $stop['note'] ?: null,
+                self::STOP_FEE
+            ]);
+
+            $allStops = $this->getStopsByBookingId($booking_id);
+            $newDistance = $this->calculateRouteDistance(
+                $booking['pickup_lat'],
+                $booking['pickup_lng'],
+                $booking['drop_lat'],
+                $booking['drop_lng'],
+                $allStops
+            );
+
+            $rates = $this->getFareRateByType($booking['vehicle_type']);
+            $baseFare = floatval($rates['base_fare']);
+            $perKm = floatval($rates['per_km_rate']);
+            $totalStopFee = count($allStops) * self::STOP_FEE;
+            $newFare = round($baseFare + ($newDistance * $perKm) + $totalStopFee, 2);
+
+            $updStmt = $this->db->prepare("UPDATE bookings SET distance = ?, estimated_fare = ? WHERE id = ?");
+            $updStmt->execute([$newDistance, $newFare, $booking_id]);
+
+            if ($booking['driver_id']) {
+                $purposeText = self::getStopPurposeLabel($stop['purpose']);
+                $extra = ($stop['purpose'] === 'friend_pickup' && !empty($stop['friend_name']))
+                    ? " (Pickup: {$stop['friend_name']})"
+                    : "";
+                create_notification(
+                    $this->db,
+                    "New Stop Added",
+                    "Rider added Stop #{$nextOrder}: {$stop['location']} [{$purposeText}]{$extra}. Updated fare: ₹" . number_format($newFare, 2),
+                    "driver",
+                    $booking['driver_id']
+                );
+            }
+
+            $this->db->commit();
+            return [
+                'ok' => true,
+                'distance' => $newDistance,
+                'estimated_fare' => $newFare,
+                'stops' => $allStops
+            ];
+        } catch (Exception $e) {
+            $this->db->rollBack();
+            return ['ok' => false, 'message' => 'Failed to add stop. Please try again.'];
+        }
+    }
+
+    // 2e. Update stop status by driver (arrived / completed / skipped)
+    public function updateStopStatus($booking_id, $stop_id, $driver_id, $new_status) {
+        if (!in_array($new_status, ['arrived', 'completed', 'skipped'])) {
+            return false;
+        }
+
+        $booking = $this->findById($booking_id);
+        if (!$booking || intval($booking['driver_id']) !== intval($driver_id)) {
+            return false;
+        }
+
+        $stopStmt = $this->db->prepare("SELECT * FROM booking_stops WHERE id = ? AND booking_id = ? LIMIT 1");
+        $stopStmt->execute([$stop_id, $booking_id]);
+        $stop = $stopStmt->fetch();
+        if (!$stop) {
+            return false;
+        }
+
+        if ($new_status === 'arrived') {
+            $upd = $this->db->prepare("UPDATE booking_stops SET status = 'arrived', arrived_at = NOW() WHERE id = ? AND booking_id = ?");
+            $res = $upd->execute([$stop_id, $booking_id]);
+            if ($res) {
+                $msg = "Driver has arrived at Stop #{$stop['stop_order']}: {$stop['stop_location']}.";
+                if ($stop['stop_purpose'] === 'friend_pickup') {
+                    $msg .= !empty($stop['friend_name']) ? " Picking up {$stop['friend_name']}." : " Ready for friend pickup.";
+                }
+                create_notification($this->db, "Arrived at Stop", $msg, "user", $booking['user_id']);
+            }
+            return $res;
+        }
+
+        if ($new_status === 'completed') {
+            $upd = $this->db->prepare("UPDATE booking_stops SET status = 'completed', completed_at = NOW() WHERE id = ? AND booking_id = ?");
+            $res = $upd->execute([$stop_id, $booking_id]);
+            if ($res) {
+                create_notification($this->db, "Stop Completed", "Finished Stop #{$stop['stop_order']} ({$stop['stop_location']}). Continuing journey to destination.", "user", $booking['user_id']);
+            }
+            return $res;
+        }
+
+        $upd = $this->db->prepare("UPDATE booking_stops SET status = 'skipped', completed_at = NOW() WHERE id = ? AND booking_id = ?");
+        $res = $upd->execute([$stop_id, $booking_id]);
+        if ($res) {
+            create_notification($this->db, "Stop Skipped", "Stop #{$stop['stop_order']} ({$stop['stop_location']}) was skipped. Continuing to next point.", "user", $booking['user_id']);
+        }
+        return $res;
     }
 
     // 3. Find active booking for user (where trip isn't finished or cancelled)
@@ -98,7 +343,11 @@ class Booking {
             ORDER BY b.created_at DESC LIMIT 1
         ");
         $stmt->execute([$driver_id]);
-        return $stmt->fetch();
+        $booking = $stmt->fetch();
+        if ($booking) {
+            $booking['stops'] = $this->getStopsByBookingId($booking['id']);
+        }
+        return $booking;
     }
 
     // 5. Retrieve pending requests for driver
@@ -112,7 +361,7 @@ class Booking {
             ORDER BY br.created_at DESC
         ");
         $stmt->execute([$driver_id]);
-        return $stmt->fetchAll();
+        return $this->attachStopsToList($stmt->fetchAll(), 'id');
     }
 
     // 6. Accept booking request (Safe Transaction: first driver wins)
@@ -323,7 +572,7 @@ class Booking {
             ORDER BY b.created_at DESC
         ");
         $stmt->execute([$user_id]);
-        return $stmt->fetchAll();
+        return $this->attachStopsToList($stmt->fetchAll(), 'id');
     }
 
     public function getHistoryForDriver($driver_id) {
@@ -336,7 +585,7 @@ class Booking {
             ORDER BY b.created_at DESC
         ");
         $stmt->execute([$driver_id]);
-        return $stmt->fetchAll();
+        return $this->attachStopsToList($stmt->fetchAll(), 'id');
     }
 
     public function getAllBookings() {

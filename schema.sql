@@ -103,7 +103,27 @@ PREPARE alterIfNotExists FROM @preparedStatement;
 EXECUTE alterIfNotExists;
 DEALLOCATE PREPARE alterIfNotExists;
 
--- 7. Booking Requests Table (Broadcast to drivers)
+-- 7. Booking Stops Table (Intermediate Stops & Friend Pickups)
+CREATE TABLE IF NOT EXISTS `booking_stops` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `booking_id` INT NOT NULL,
+  `stop_order` INT NOT NULL DEFAULT 1,
+  `stop_location` VARCHAR(255) NOT NULL,
+  `stop_lat` DECIMAL(10, 8) NOT NULL,
+  `stop_lng` DECIMAL(11, 8) NOT NULL,
+  `stop_purpose` ENUM('quick_stop', 'friend_pickup', 'drop_off', 'other') DEFAULT 'quick_stop',
+  `friend_name` VARCHAR(100) DEFAULT NULL,
+  `friend_phone` VARCHAR(20) DEFAULT NULL,
+  `stop_note` VARCHAR(255) DEFAULT NULL,
+  `stop_fee` DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+  `status` ENUM('pending', 'arrived', 'completed', 'skipped') DEFAULT 'pending',
+  `arrived_at` DATETIME DEFAULT NULL,
+  `completed_at` DATETIME DEFAULT NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (`booking_id`) REFERENCES `bookings`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 8. Booking Requests Table (Broadcast to drivers)
 CREATE TABLE IF NOT EXISTS `booking_requests` (
   `id` INT AUTO_INCREMENT PRIMARY KEY,
   `booking_id` INT NOT NULL,

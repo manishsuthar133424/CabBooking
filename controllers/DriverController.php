@@ -187,9 +187,11 @@ class DriverController {
             redirect('index.php?controller=driver&action=dashboard');
         }
         $user = $this->userModel->findById($booking['user_id']);
+        $stops = $this->bookingModel->getStopsByBookingId($booking_id);
         $this->render('driver/receipt', [
             'booking' => $booking,
-            'user' => $user
+            'user' => $user,
+            'stops' => $stops
         ], 'Ride Receipt');
     }
 
