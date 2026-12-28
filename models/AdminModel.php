@@ -10,8 +10,8 @@ class AdminModel {
     }
 
     public function login($username, $password) {
-        $stmt = $this->db->prepare("SELECT * FROM admin WHERE username = ? LIMIT 1");
-        $stmt->execute([$username]);
+        $stmt = $this->db->prepare("SELECT * FROM admin WHERE username = ? OR email = ? LIMIT 1");
+        $stmt->execute([$username, $username]);
         $admin = $stmt->fetch();
 
         if ($admin && password_verify($password, $admin['password'])) {

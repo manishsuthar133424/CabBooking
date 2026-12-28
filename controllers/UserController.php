@@ -112,8 +112,176 @@ class UserController {
 
     public function history() {
         check_auth('user');
-        $history = $this->bookingModel->getHistoryForUser($_SESSION['user_id']);
-        $this->render('user/history', ['history' => $history], 'Booking History');
+        $user_id = $_SESSION['user_id'];
+        $filters = [
+            'purpose' => trim($_GET['purpose'] ?? ''),
+            'from_date' => trim($_GET['from_date'] ?? ''),
+            'to_date' => trim($_GET['to_date'] ?? ''),
+            'status' => trim($_GET['status'] ?? '')
+        ];
+
+        $history = $this->bookingModel->getHistoryForUser($user_id, $filters);
+        $purposes = $this->bookingModel->getPurposesForUser($user_id);
+
+        $summary = [
+            'total_rides' => count($history),
+            'completed_rides' => 0,
+            'total_distance' => 0.0,
+            'total_amount' => 0.0
+        ];
+        foreach ($history as $ride) {
+            if ($ride['status'] !== 'cancelled') {
+                $summary['total_distance'] += floatval($ride['distance']);
+                $summary['total_amount'] += floatval($ride['actual_fare'] ?? $ride['estimated_fare']);
+            }
+            if ($ride['status'] === 'completed') {
+                $summary['completed_rides']++;
+            }
+        }
+
+        $this->render('user/history', [
+            'history' => $history,
+            'purposes' => $purposes,
+            'filters' => $filters,
+            'summary' => $summary
+        ], 'Booking History');
+    }
+
+    // Download Bill History as CSV (All or Filtered by Purpose / Date / Status)
+    public function downloadBillCsv() {
+        check_auth('user');
+        $user_id = $_SESSION['user_id'];
+        $filters = [
+            'purpose' => trim($_GET['purpose'] ?? ''),
+            'from_date' => trim($_GET['from_date'] ?? ''),
+            'to_date' => trim($_GET['to_date'] ?? ''),
+            'status' => trim($_GET['status'] ?? '')
+        ];
+
+        $rides = $this->bookingModel->getHistoryForUser($user_id, $filters);
+
+        $label = $filters['purpose'] !== '' ? preg_replace('/[^a-zA-Z0-9_-]+/', '_', strtolower($filters['purpose'])) : 'all';
+        $filename = 'cab_bill_' . $label . '_' . date('Ymd_His') . '.csv';
+
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="' . $filename . '"');
+        header('Pragma: no-cache');
+        header('Expires: 0');
+
+        $out = fopen('php://output', 'w');
+        // UTF-8 BOM so Excel opens Hindi/₹ symbols properly
+        fwrite($out, "\xEF\xBB\xBF");
+
+        fputcsv($out, [
+            'Booking ID',
+            'Date',
+            'Time',
+            'Ride Purpose',
+            'Pickup',
+            'Stops',
+            'Drop-off',
+            'Vehicle Type',
+            'Driver',
+            'Distance (km)',
+            'Fare (INR)',
+            'Payment Method',
+            'Payment Status',
+            'Trip Status'
+        ]);
+
+        $totalDistance = 0.0;
+        $totalAmount = 0.0;
+        foreach ($rides as $ride) {
+            $stopsText = '';
+            if (!empty($ride['stops'])) {
+                $parts = [];
+                foreach ($ride['stops'] as $st) {
+                    $p = '#' . $st['stop_order'] . ' ' . $st['stop_location'] . ' (' . Booking::getStopPurposeLabel($st['stop_purpose']) . ')';
+                    if ($st['stop_purpose'] === 'friend_pickup' && !empty($st['friend_name'])) {
+                        $p .= ' - ' . $st['friend_name'];
+                    }
+                    $parts[] = $p;
+                }
+                $stopsText = implode(' | ', $parts);
+            }
+
+            $fare = floatval($ride['actual_fare'] ?? $ride['estimated_fare']);
+            if ($ride['status'] !== 'cancelled') {
+                $totalDistance += floatval($ride['distance']);
+                $totalAmount += $fare;
+            }
+
+            fputcsv($out, [
+                '#' . $ride['id'],
+                date('d-m-Y', strtotime($ride['created_at'])),
+                date('h:i A', strtotime($ride['created_at'])),
+                $ride['ride_purpose'] ?: 'Not specified',
+                $ride['pickup_location'],
+                $stopsText ?: '-',
+                $ride['drop_location'],
+                ucfirst($ride['vehicle_type']),
+                $ride['driver_name'] ?: '-',
+                number_format(floatval($ride['distance']), 2, '.', ''),
+                number_format($fare, 2, '.', ''),
+                strtoupper($ride['payment_method'] ?? 'cash'),
+                ucfirst($ride['payment_status']),
+                ucfirst($ride['status'])
+            ]);
+        }
+
+        fputcsv($out, []);
+        fputcsv($out, ['', '', '', '', '', '', '', '', 'TOTAL (excl. cancelled)', number_format($totalDistance, 2, '.', ''), number_format($totalAmount, 2, '.', ''), '', '', '']);
+        fclose($out);
+        exit;
+    }
+
+    // Printable / Save-as-PDF Bill Report (All, Filtered by Purpose/Date, or Single Booking)
+    public function billReport() {
+        check_auth('user');
+        $user_id = $_SESSION['user_id'];
+        $user = $this->userModel->findById($user_id);
+
+        $booking_id = intval($_GET['booking_id'] ?? 0);
+        if ($booking_id > 0) {
+            $booking = $this->bookingModel->findById($booking_id);
+            if (!$booking || intval($booking['user_id']) !== intval($user_id)) {
+                $_SESSION['error'] = "Invalid booking ID.";
+                redirect('index.php?controller=user&action=history');
+            }
+            $booking['driver_name'] = $booking['driver_id'] ? ($this->driverModel->findById($booking['driver_id'])['name'] ?? null) : null;
+            $booking['stops'] = $this->bookingModel->getStopsByBookingId($booking_id);
+            $rides = [$booking];
+            $filters = [
+                'purpose' => $booking['ride_purpose'] ?? '',
+                'from_date' => '',
+                'to_date' => '',
+                'status' => ''
+            ];
+            $isSingle = true;
+        } else {
+            $filters = [
+                'purpose' => trim($_GET['purpose'] ?? ''),
+                'from_date' => trim($_GET['from_date'] ?? ''),
+                'to_date' => trim($_GET['to_date'] ?? ''),
+                'status' => trim($_GET['status'] ?? '')
+            ];
+            $rides = $this->bookingModel->getHistoryForUser($user_id, $filters);
+            $isSingle = false;
+        }
+
+        $totalDistance = 0.0;
+        $totalAmount = 0.0;
+        $billableCount = 0;
+        foreach ($rides as $ride) {
+            if ($ride['status'] !== 'cancelled') {
+                $totalDistance += floatval($ride['distance']);
+                $totalAmount += floatval($ride['actual_fare'] ?? $ride['estimated_fare']);
+                $billableCount++;
+            }
+        }
+
+        include __DIR__ . '/../views/user/bill_report.php';
+        exit;
     }
 
     public function notifications() {

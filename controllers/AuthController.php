@@ -174,6 +174,11 @@ class AuthController {
             redirect('index.php?controller=auth&action=driverRegister');
         }
 
+        if ($this->driverModel->findByLicense($license_no)) {
+            $_SESSION['error'] = "License number is already registered.";
+            redirect('index.php?controller=auth&action=driverRegister');
+        }
+
         if ($this->driverModel->register($name, $email, $password, $phone, $license_no)) {
             $_SESSION['success'] = "Registration submitted! Please wait for Admin approval before logging in.";
             redirect('index.php?controller=auth&action=login');

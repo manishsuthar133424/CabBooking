@@ -70,19 +70,20 @@ class Booking {
     }
 
     // 2. Create booking and broadcast to available drivers
-    public function create($user_id, $pickup_loc, $drop_loc, $pickup_lat, $pickup_lng, $drop_lat, $drop_lng, $vehicle_type, $distance, $estimated_fare, $stops = []) {
+    public function create($user_id, $pickup_loc, $drop_loc, $pickup_lat, $pickup_lng, $drop_lat, $drop_lng, $vehicle_type, $distance, $estimated_fare, $stops = [], $ride_purpose = null) {
         try {
             $this->db->beginTransaction();
 
             // Generate OTP
             $otp = str_pad(rand(0, 9999), 4, '0', STR_PAD_LEFT);
+            $ride_purpose = trim($ride_purpose ?? '') ?: null;
 
             // Insert booking
             $stmt = $this->db->prepare("
-                INSERT INTO bookings (user_id, pickup_location, drop_location, pickup_lat, pickup_lng, drop_lat, drop_lng, vehicle_type, distance, estimated_fare, status, payment_status, otp) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?)
+                INSERT INTO bookings (user_id, pickup_location, drop_location, pickup_lat, pickup_lng, drop_lat, drop_lng, vehicle_type, distance, estimated_fare, ride_purpose, status, payment_status, otp) 
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?)
             ");
-            $stmt->execute([$user_id, $pickup_loc, $drop_loc, $pickup_lat, $pickup_lng, $drop_lat, $drop_lng, $vehicle_type, $distance, $estimated_fare, $otp]);
+            $stmt->execute([$user_id, $pickup_loc, $drop_loc, $pickup_lat, $pickup_lng, $drop_lat, $drop_lng, $vehicle_type, $distance, $estimated_fare, $ride_purpose, $otp]);
             $booking_id = $this->db->lastInsertId();
 
             // Insert intermediate stops if any
@@ -562,17 +563,55 @@ class Booking {
         return $stmt->fetch();
     }
 
-    public function getHistoryForUser($user_id) {
-        $stmt = $this->db->prepare("
+    public function getHistoryForUser($user_id, $filters = []) {
+        $sql = "
             SELECT b.*, d.name as driver_name, r.rating, r.review_text
             FROM bookings b
             LEFT JOIN drivers d ON b.driver_id = d.id
             LEFT JOIN reviews r ON b.id = r.booking_id
             WHERE b.user_id = ?
-            ORDER BY b.created_at DESC
+        ";
+        $params = [$user_id];
+
+        $purpose = trim($filters['purpose'] ?? '');
+        if ($purpose !== '') {
+            $sql .= " AND LOWER(b.ride_purpose) LIKE LOWER(?)";
+            $params[] = '%' . $purpose . '%';
+        }
+
+        $fromDate = trim($filters['from_date'] ?? '');
+        if ($fromDate !== '') {
+            $sql .= " AND DATE(b.created_at) >= ?";
+            $params[] = $fromDate;
+        }
+
+        $toDate = trim($filters['to_date'] ?? '');
+        if ($toDate !== '') {
+            $sql .= " AND DATE(b.created_at) <= ?";
+            $params[] = $toDate;
+        }
+
+        $status = trim($filters['status'] ?? '');
+        if ($status !== '' && in_array($status, ['pending', 'accepted', 'ongoing', 'completed', 'cancelled'], true)) {
+            $sql .= " AND b.status = ?";
+            $params[] = $status;
+        }
+
+        $sql .= " ORDER BY b.created_at DESC";
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
+        return $this->attachStopsToList($stmt->fetchAll(), 'id');
+    }
+
+    public function getPurposesForUser($user_id) {
+        $stmt = $this->db->prepare("
+            SELECT DISTINCT TRIM(ride_purpose) AS ride_purpose
+            FROM bookings
+            WHERE user_id = ? AND ride_purpose IS NOT NULL AND TRIM(ride_purpose) != ''
+            ORDER BY ride_purpose ASC
         ");
         $stmt->execute([$user_id]);
-        return $this->attachStopsToList($stmt->fetchAll(), 'id');
+        return $stmt->fetchAll(PDO::FETCH_COLUMN);
     }
 
     public function getHistoryForDriver($driver_id) {
@@ -597,7 +636,7 @@ class Booking {
             ORDER BY b.created_at DESC
         ");
         $stmt->execute();
-        return $stmt->fetchAll();
+        return $this->attachStopsToList($stmt->fetchAll(), 'id');
     }
 
     public function countAll() {

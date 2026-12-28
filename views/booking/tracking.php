@@ -55,6 +55,12 @@
 
                 <!-- Shared Trip Parameters -->
                 <div class="border-top pt-3 mt-auto">
+                    <?php if (!empty($booking['ride_purpose'])): ?>
+                        <div class="d-flex justify-content-between mb-2 small text-muted">
+                            <span>Purpose:</span>
+                            <span class="badge bg-info text-dark"><?= e($booking['ride_purpose']) ?></span>
+                        </div>
+                    <?php endif; ?>
                     <div class="d-flex justify-content-between mb-2 small text-muted">
                         <span>Pickup (A):</span>
                         <span class="fw-semibold text-dark text-end" style="max-width: 180px;"><?= e($booking['pickup_location']) ?></span>
@@ -80,6 +86,12 @@
                         <button type="button" id="openAddStopBtn" class="btn btn-outline-warning text-dark w-100 py-2 mb-2 fw-semibold" data-bs-toggle="modal" data-bs-target="#addStopModal">
                             <i class="bi bi-plus-circle me-1"></i> Add Stop / Friend Pickup
                         </button>
+                    <?php endif; ?>
+
+                    <?php if ($_SESSION['role'] === 'user'): ?>
+                        <a href="index.php?controller=booking&action=payment&booking_id=<?= $booking['id'] ?>" id="payNowBtn" class="btn btn-success w-100 py-2.5 mb-2 fw-semibold <?= ($booking['status'] === 'completed' && $booking['payment_status'] === 'pending') ? '' : 'd-none' ?>">
+                            <i class="bi bi-credit-card me-1"></i> Proceed to Payment
+                        </a>
                     <?php endif; ?>
 
                     <!-- Cancel button -->
@@ -285,10 +297,13 @@ $(document).ready(function() {
                         badgeClass = 'bg-success';
                         
                         if (role === 'user') {
-                            window.showToast('Destination Reached', 'Trip complete. Redirecting to payment...', 'success');
-                            setTimeout(() => {
-                                window.location.href = 'index.php?controller=booking&action=payment&booking_id=' + bookingId;
-                            }, 1500);
+                            if (res.payment_status === 'pending') {
+                                $('#payNowBtn').removeClass('d-none');
+                                window.showToast('Destination Reached', 'Trip complete. Redirecting to payment...', 'success');
+                                setTimeout(() => {
+                                    window.location.href = 'index.php?controller=booking&action=payment&booking_id=' + bookingId;
+                                }, 1500);
+                            }
                         }
                     } else if (bookingStatus === 'cancelled') {
                         statusTxt = 'Cancelled';

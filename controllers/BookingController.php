@@ -157,6 +157,10 @@ class BookingController {
         }
 
         $stops = $this->parseStopsFromPost($pickup_loc, $drop_loc);
+        $ride_purpose = trim($_POST['ride_purpose'] ?? '');
+        if (mb_strlen($ride_purpose) > 150) {
+            $ride_purpose = mb_substr($ride_purpose, 0, 150);
+        }
 
         // Calculate distance & fare again to verify
         $distance = $this->bookingModel->calculateRouteDistance($plat, $plng, $dlat, $dlng, $stops);
@@ -171,7 +175,7 @@ class BookingController {
             json_response('error', 'No online drivers available for ' . ucfirst($vehicle_type) . ' at the moment.');
         }
 
-        $booking_id = $this->bookingModel->create($user_id, $pickup_loc, $drop_loc, $plat, $plng, $dlat, $dlng, $vehicle_type, $distance, $estimated_fare, $stops);
+        $booking_id = $this->bookingModel->create($user_id, $pickup_loc, $drop_loc, $plat, $plng, $dlat, $dlng, $vehicle_type, $distance, $estimated_fare, $stops, $ride_purpose);
 
         if ($booking_id) {
             json_response('success', 'Searching for a driver...', ['booking_id' => $booking_id]);
@@ -444,6 +448,16 @@ class BookingController {
         if (!$booking) {
             $_SESSION['error'] = "Booking tracking expired or not found.";
             redirect('index.php');
+        }
+
+        // Access control: users see own bookings, drivers see assigned bookings, admins see all
+        if ($_SESSION['role'] === 'user' && intval($booking['user_id']) !== intval($_SESSION['user_id'])) {
+            $_SESSION['error'] = "Unauthorized access to booking tracking.";
+            redirect('index.php?controller=user&action=dashboard');
+        }
+        if ($_SESSION['role'] === 'driver' && intval($booking['driver_id']) !== intval($_SESSION['driver_id'])) {
+            $_SESSION['error'] = "Unauthorized access to booking tracking.";
+            redirect('index.php?controller=driver&action=dashboard');
         }
 
         $user = $this->userModel->findById($booking['user_id']);

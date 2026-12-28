@@ -69,7 +69,10 @@
                                 <a class="nav-link text-dark px-3 fw-medium" href="index.php?controller=driver&action=history"><i class="bi bi-journal-text"></i> Trip History</a>
                             </li>
                             <li class="nav-item">
-                                <a class="nav-link text-dark px-3 fw-mediumposition-relative" href="index.php?controller=driver&action=dashboard#notif-pane">
+                                <a class="nav-link text-dark px-3 fw-medium" href="index.php?controller=driver&action=earnings"><i class="bi bi-wallet2"></i> Earnings</a>
+                            </li>
+                            <li class="nav-item">
+                                <a class="nav-link text-dark px-3 fw-medium position-relative" href="index.php?controller=driver&action=dashboard#notif-pane">
                                     <i class="bi bi-bell"></i> Alerts
                                     <span id="navNotificationBadge" class="notification-badge" style="display: none;">0</span>
                                 </a>

@@ -21,6 +21,12 @@ class Driver {
         return $stmt->fetch();
     }
 
+    public function findByLicense($license_no) {
+        $stmt = $this->db->prepare("SELECT * FROM drivers WHERE license_no = ? LIMIT 1");
+        $stmt->execute([$license_no]);
+        return $stmt->fetch();
+    }
+
     public function findById($id) {
         $stmt = $this->db->prepare("SELECT * FROM drivers WHERE id = ? LIMIT 1");
         $stmt->execute([$id]);

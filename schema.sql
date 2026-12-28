@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS `bookings` (
   `distance` DECIMAL(8, 2) NOT NULL,
   `estimated_fare` DECIMAL(10, 2) NOT NULL,
   `actual_fare` DECIMAL(10, 2) DEFAULT NULL,
+  `ride_purpose` VARCHAR(150) DEFAULT NULL,
   `status` ENUM('pending', 'accepted', 'ongoing', 'completed', 'cancelled') DEFAULT 'pending',
   `payment_status` ENUM('pending', 'paid') DEFAULT 'pending',
   `payment_method` ENUM('cash', 'upi', 'card') DEFAULT 'cash',

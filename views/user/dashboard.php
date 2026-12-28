@@ -77,6 +77,33 @@
                             <input type="hidden" name="drop_lng" id="drop_lng">
                         </div>
 
+                        <!-- Ride Purpose (For Tracking & Expense Bills) -->
+                        <div class="mb-3">
+                            <label for="ride_purpose" class="form-label fw-semibold text-dark">
+                                <i class="bi bi-tag text-primary me-1"></i>Ride Purpose <span class="text-muted fw-normal small">(Optional)</span>
+                            </label>
+                            <input type="text" name="ride_purpose" id="ride_purpose" maxlength="150"
+                                   class="form-control form-control-custom"
+                                   placeholder="e.g. Office, College, Client Meeting, Hospital..."
+                                   list="purposeSuggestions">
+                            <datalist id="purposeSuggestions">
+                                <option value="Office">
+                                <option value="College">
+                                <option value="Client Meeting">
+                                <option value="Airport Travel">
+                                <option value="Hospital">
+                                <option value="Shopping">
+                                <option value="Personal">
+                            </datalist>
+                            <div class="d-flex flex-wrap gap-1 mt-2">
+                                <?php foreach (['Office', 'College', 'Client Meeting', 'Hospital', 'Shopping'] as $chip): ?>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 rounded-pill purpose-chip" data-purpose="<?= e($chip) ?>" style="font-size: 11px;">
+                                        <?= e($chip) ?>
+                                    </button>
+                                <?php endforeach; ?>
+                            </div>
+                        </div>
+
                         <!-- Vehicle Type Selector -->
                         <label class="form-label fw-semibold text-dark mb-2">Select Vehicle Type</label>
                         <input type="hidden" name="vehicle_type" id="vehicle_type" value="car">
@@ -303,6 +330,11 @@ $(document).ready(function() {
     // Keep #stops_json synced right before form submits
     $('#bookingForm').on('submit', function() {
         collectStops();
+    });
+
+    // Quick-fill Ride Purpose chips
+    $('.purpose-chip').on('click', function() {
+        $('#ride_purpose').val($(this).data('purpose'));
     });
 
     // 1. Synchronize Dropdown selection values

@@ -17,6 +17,12 @@
                     <span>Driver Assigned:</span>
                     <span class="fw-semibold text-dark"><?= e($driver['name'] ?? 'Cab Driver') ?></span>
                 </div>
+                <?php if (!empty($booking['ride_purpose'])): ?>
+                    <div class="d-flex justify-content-between mb-2 small text-muted">
+                        <span>Ride Purpose:</span>
+                        <span class="badge bg-info text-dark"><?= e($booking['ride_purpose']) ?></span>
+                    </div>
+                <?php endif; ?>
                 <div class="d-flex justify-content-between mb-2 small text-muted">
                     <span>Route Traveled:</span>
                     <span class="fw-semibold text-dark text-end" style="max-width: 180px;"><?= e($booking['pickup_location']) ?> to <?= e($booking['drop_location']) ?></span>

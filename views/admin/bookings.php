@@ -35,7 +35,18 @@
                                 <td><?= $ride['driver_name'] ? '<div class="fw-semibold text-dark">' . e($ride['driver_name']) . '</div>' : '<span class="text-muted small">Not assigned</span>' ?></td>
                                 <td>
                                     <div class="small text-muted"><span class="text-success">From:</span> <?= e($ride['pickup_location']) ?></div>
+                                    <?php if (!empty($ride['stops'])): ?>
+                                        <?php foreach ($ride['stops'] as $st): ?>
+                                            <div class="small text-muted ps-2" style="font-size: 11px;">
+                                                <i class="bi bi-signpost-split text-warning"></i> Stop #<?= intval($st['stop_order']) ?>: <?= e($st['stop_location']) ?>
+                                                (<?= e(Booking::getStopPurposeLabel($st['stop_purpose'])) ?><?= ($st['stop_purpose'] === 'friend_pickup' && !empty($st['friend_name'])) ? ': ' . e($st['friend_name']) : '' ?>)
+                                            </div>
+                                        <?php endforeach; ?>
+                                    <?php endif; ?>
                                     <div class="small text-muted mt-0.5"><span class="text-danger">To:</span> <?= e($ride['drop_location']) ?></div>
+                                    <?php if (!empty($ride['ride_purpose'])): ?>
+                                        <span class="badge bg-info text-dark mt-1" style="font-size: 10px;"><i class="bi bi-tag-fill me-1"></i><?= e($ride['ride_purpose']) ?></span>
+                                    <?php endif; ?>
                                 </td>
                                 <td><?= e($ride['distance']) ?> km</td>
                                 <td><strong>₹<?= number_format($ride['actual_fare'] ?? $ride['estimated_fare'], 2) ?></strong></td>

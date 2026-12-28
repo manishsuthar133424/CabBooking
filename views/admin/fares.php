@@ -79,3 +79,21 @@
 
     </div>
 </div>
+
+<script>
+$(document).ready(function() {
+    const existingRates = <?= json_encode(array_column($rates, null, 'vehicle_type')) ?>;
+    function fillRateFields() {
+        const type = $('#vehicle_type').val();
+        if (existingRates && existingRates[type]) {
+            $('#base_fare').val(existingRates[type].base_fare);
+            $('#per_km_rate').val(existingRates[type].per_km_rate);
+        } else {
+            $('#base_fare').val('');
+            $('#per_km_rate').val('');
+        }
+    }
+    $('#vehicle_type').on('change', fillRateFields);
+    fillRateFields();
+});
+</script>
