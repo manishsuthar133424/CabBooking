@@ -72,11 +72,72 @@
                 <?php if ($activeBooking): ?>
                     <!-- Active Ride Info card & Map -->
                     <div class="card-premium p-4 border-0 shadow-sm mb-4">
-                        <h5 class="brand-font text-dark mb-3"><i class="bi bi-geo-alt-fill text-primary me-2"></i>Active Ride Tracking</h5>
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                            <h5 class="brand-font text-dark mb-0"><i class="bi bi-geo-alt-fill text-primary me-2"></i>Active Ride Tracking</h5>
+                            <span class="badge <?= $activeBooking['status'] === 'ongoing' ? 'bg-primary' : 'bg-warning text-dark' ?> px-3 py-2 rounded-pill">
+                                <span class="pulse-indicator"></span> <?= $activeBooking['status'] === 'ongoing' ? 'Heading to Drop-off' : 'En Route to Pickup' ?>
+                            </span>
+                        </div>
+
+                        <!-- Turn-by-Turn style Navigation Banner -->
+                        <div class="bg-dark text-white rounded-3 p-3 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <div class="d-flex align-items-center gap-3">
+                                <div class="bg-warning text-dark rounded-circle d-flex align-items-center justify-content-center" style="width:40px;height:40px;">
+                                    <i class="bi bi-sign-turn-right-fill fs-5"></i>
+                                </div>
+                                <div>
+                                    <div class="text-white-50" style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;">Next Navigation Target</div>
+                                    <div class="fw-bold" id="driverNavTarget">Calculating route...</div>
+                                </div>
+                            </div>
+                            <div class="text-end">
+                                <div class="fw-bold text-warning fs-5" id="driverNavEta">-- min</div>
+                                <div class="text-white-50 small" id="driverNavDist">-- km remaining</div>
+                            </div>
+                        </div>
                         
-                        <!-- Canvas simulation -->
-                        <div class="map-canvas-container mb-4">
+                        <!-- Canvas simulation with HUD -->
+                        <div class="map-canvas-container mb-2">
+                            <div class="map-hud-top">
+                                <span class="map-hud-chip">
+                                    <i class="bi bi-speedometer2 text-warning"></i> <strong id="driver_hud_speed">0</strong> km/h
+                                </span>
+                                <div class="d-flex gap-1">
+                                    <button type="button" class="map-hud-btn" id="driverRecenterBtn" title="Recenter Route">
+                                        <i class="bi bi-crosshair"></i>
+                                    </button>
+                                    <button type="button" class="map-hud-btn" id="driverThemeBtn" title="Toggle Night Map">
+                                        <i class="bi bi-moon-stars"></i>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="map-hud-bottom">
+                                <span class="map-hud-chip light">
+                                    <i class="bi bi-broadcast text-success"></i> <span id="driver_hud_gps">Broadcasting GPS...</span>
+                                </span>
+                            </div>
                             <canvas id="mapCanvas"></canvas>
+                        </div>
+
+                        <!-- Progress & Simulation Controls -->
+                        <div class="bg-light rounded-3 border p-2.5 p-2 px-3 mb-4">
+                            <div class="d-flex justify-content-between align-items-center small mb-1">
+                                <span class="fw-semibold text-dark">Trip Progress</span>
+                                <span class="fw-bold text-primary" id="driverProgressPct">0%</span>
+                            </div>
+                            <div class="progress mb-2" style="height: 7px; border-radius: 999px;">
+                                <div id="driverProgressBar" class="progress-bar progress-bar-striped progress-bar-animated bg-primary" style="width: 4%;"></div>
+                            </div>
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pt-1">
+                                <div class="sim-control-group" role="group" aria-label="Simulation speed">
+                                    <button type="button" class="sim-speed-pill active driver-speed-btn" data-speed="1">1x</button>
+                                    <button type="button" class="sim-speed-pill driver-speed-btn" data-speed="2">2x</button>
+                                    <button type="button" class="sim-speed-pill driver-speed-btn" data-speed="3">3x</button>
+                                </div>
+                                <button type="button" id="driverPauseBtn" class="sim-pause-btn">
+                                    <i class="bi bi-pause-fill"></i> Pause Simulation
+                                </button>
+                            </div>
                         </div>
                         
                         <div class="row border-top pt-3 g-3">
@@ -84,7 +145,12 @@
                                 <span class="text-muted small d-block">Passenger Name:</span>
                                 <h6 class="fw-bold text-dark mb-2"><?= e($activeBooking['user_name']) ?></h6>
                                 <span class="text-muted small d-block">Contact Number:</span>
-                                <h6 class="fw-semibold text-dark"><i class="bi bi-telephone text-success"></i> <?= e($activeBooking['user_phone']) ?></h6>
+                                <div class="d-flex align-items-center gap-2">
+                                    <h6 class="fw-semibold text-dark mb-0"><i class="bi bi-telephone text-success"></i> <?= e($activeBooking['user_phone']) ?></h6>
+                                    <a href="tel:<?= e($activeBooking['user_phone']) ?>" class="btn btn-sm btn-success rounded-pill px-2 py-0" style="font-size: 11px;">
+                                        <i class="bi bi-telephone-fill"></i> Call
+                                    </a>
+                                </div>
                             </div>
                             <div class="col-md-6">
                                 <span class="text-muted small d-block">Pickup Point (A):</span>
@@ -214,7 +280,7 @@
 
 <?php if ($activeBooking): ?>
     <!-- Initialize active map engine script -->
-    <script src="assets/js/map.js"></script>
+    <script src="assets/js/map.js?v=<?= @filemtime(__DIR__ . '/../../assets/js/map.js') ?: time() ?>"></script>
     <script>
         $(document).ready(function() {
             const bookingId = <?= $activeBooking['id'] ?>;
@@ -223,10 +289,54 @@
                 pickup: { lat: parseFloat("<?= $activeBooking['pickup_lat'] ?>"), lng: parseFloat("<?= $activeBooking['pickup_lng'] ?>") },
                 drop: { lat: parseFloat("<?= $activeBooking['drop_lat'] ?>"), lng: parseFloat("<?= $activeBooking['drop_lng'] ?>") },
                 driver: { lat: parseFloat("<?= $driver['latitude'] ?>"), lng: parseFloat("<?= $driver['longitude'] ?>") },
-                stops: <?= json_encode($activeBooking['stops'] ?? []) ?>
+                stops: <?= json_encode($activeBooking['stops'] ?? []) ?>,
+                pickupName: <?= json_encode($activeBooking['pickup_location']) ?>,
+                dropName: <?= json_encode($activeBooking['drop_location']) ?>,
+                status: rideStatus
             };
 
-            const map = new MapSimulation('mapCanvas', bookingId, 'driver', coordinates);
+            let driverDark = false;
+            let driverPaused = false;
+            const map = new MapSimulation('mapCanvas', bookingId, 'driver', coordinates, {
+                height: 420,
+                onTelemetry: (t) => {
+                    $('#driverNavTarget').text(t.targetLabel);
+                    $('#driverNavEta').text(t.etaMin <= 0 ? 'Arrived' : t.etaMin + ' min');
+                    $('#driverNavDist').text(t.remainingKm.toFixed(1) + ' km remaining');
+                    $('#driver_hud_speed').text(t.speedKmh);
+                    $('#driver_hud_gps').text(`${t.currentLat.toFixed(4)}, ${t.currentLng.toFixed(4)}`);
+                    $('#driverProgressPct').text(t.progressPct + '%');
+                    $('#driverProgressBar').css('width', Math.max(4, t.progressPct) + '%');
+                    if (t.progressPct >= 100) {
+                        $('#driverProgressBar').removeClass('progress-bar-animated bg-primary').addClass('bg-success');
+                    }
+                }
+            });
+
+            $('#driverRecenterBtn').on('click', () => map.recenter());
+            $('#driverThemeBtn').on('click', function() {
+                driverDark = !driverDark;
+                map.setDarkMode(driverDark);
+                $(this).toggleClass('active-dark', driverDark)
+                    .html(driverDark ? '<i class="bi bi-sun"></i>' : '<i class="bi bi-moon-stars"></i>');
+            });
+
+            $('.driver-speed-btn').on('click', function() {
+                const spd = parseInt($(this).data('speed'), 10);
+                $('.driver-speed-btn').removeClass('active');
+                $(this).addClass('active');
+                map.setSpeed(spd);
+            });
+
+            $('#driverPauseBtn').on('click', function() {
+                driverPaused = !driverPaused;
+                map.setPaused(driverPaused);
+                if (driverPaused) {
+                    $(this).html('<i class="bi bi-play-fill"></i> Resume Simulation').addClass('is-paused');
+                } else {
+                    $(this).html('<i class="bi bi-pause-fill"></i> Pause Simulation').removeClass('is-paused');
+                }
+            });
 
             const purposeLabels = {
                 quick_stop: 'Quick Stop',

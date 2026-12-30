@@ -8,10 +8,12 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <!-- Bootstrap Icons -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.0/font/bootstrap-icons.css" rel="stylesheet">
-    <!-- Custom Design Skins -->
-    <link href="assets/css/style.css" rel="stylesheet">
+    <!-- Custom Design Skins (cache-busted so style updates load immediately) -->
+    <link href="assets/css/style.css?v=<?= @filemtime(__DIR__ . '/../../assets/css/style.css') ?: time() ?>" rel="stylesheet">
     <!-- jQuery -->
     <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <!-- Shared Locations & Coverage Map -->
+    <script src="assets/js/locations.js?v=<?= @filemtime(__DIR__ . '/../../assets/js/locations.js') ?: time() ?>"></script>
     
     <!-- Injection of user states for notification pollers -->
     <script>
@@ -131,8 +133,9 @@
         </div>
     </nav>
 
-    <!-- Session Alerts -->
-    <div class="container mt-4">
+    <!-- Session Alerts (only rendered when messages exist) -->
+    <?php if (isset($_SESSION['error']) || isset($_SESSION['success'])): ?>
+    <div class="container mt-3">
         <?php if (isset($_SESSION['error'])): ?>
             <div class="alert alert-danger alert-dismissible fade show rounded-3 shadow-sm" role="alert">
                 <i class="bi bi-exclamation-triangle-fill me-2"></i>
@@ -149,3 +152,4 @@
             </div>
         <?php endif; ?>
     </div>
+    <?php endif; ?>

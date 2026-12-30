@@ -7,13 +7,95 @@
         <!-- Interactive Tracking Map Canvas -->
         <div class="col-lg-8 mb-4">
             <div class="card-premium p-4 border-0 shadow-sm">
-                <div class="d-flex justify-content-between align-items-center mb-3">
-                    <h5 class="brand-font text-dark mb-0"><i class="bi bi-geo-alt-fill text-primary me-2"></i>Live Journey Tracker</h5>
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                    <div>
+                        <h5 class="brand-font text-dark mb-0"><i class="bi bi-geo-alt-fill text-primary me-2"></i>Live Journey Tracker</h5>
+                        <small class="text-muted" id="liveHeadingSubtitle">Connecting to live ride telemetry...</small>
+                    </div>
                     <span id="tripStatusBadge" class="badge bg-primary px-3 py-2 rounded-pill"><span class="pulse-indicator"></span> Syncing GPS...</span>
+                </div>
+
+                <!-- Live Ride Progress Stepper -->
+                <div class="ride-stepper" id="rideStepper">
+                    <div class="ride-step active" data-step="pending">
+                        <div class="step-dot"><i class="bi bi-search"></i></div>
+                        <div>Requested</div>
+                    </div>
+                    <div class="ride-step" data-step="accepted">
+                        <div class="step-dot"><i class="bi bi-car-front-fill"></i></div>
+                        <div>Cab Arriving</div>
+                    </div>
+                    <div class="ride-step" data-step="ongoing">
+                        <div class="step-dot"><i class="bi bi-signpost-2-fill"></i></div>
+                        <div>On Trip</div>
+                    </div>
+                    <div class="ride-step" data-step="completed">
+                        <div class="step-dot"><i class="bi bi-flag-fill"></i></div>
+                        <div>Arrived</div>
+                    </div>
                 </div>
                 
                 <div class="map-canvas-container">
+                    <!-- Floating Map HUD -->
+                    <div class="map-hud-top">
+                        <span class="map-hud-chip" id="mapEtaChip">
+                            <i class="bi bi-clock-fill text-warning"></i> ETA: <strong id="hud_eta">--</strong>
+                        </span>
+                        <div class="d-flex gap-1">
+                            <button type="button" class="map-hud-btn" id="recenterMapBtn" title="Recenter Route">
+                                <i class="bi bi-crosshair"></i>
+                            </button>
+                            <button type="button" class="map-hud-btn" id="toggleTrackThemeBtn" title="Toggle Night Map">
+                                <i class="bi bi-moon-stars"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="map-hud-bottom">
+                        <span class="map-hud-chip light">
+                            <i class="bi bi-broadcast text-success"></i> <span id="hud_gps">Waiting for GPS...</span>
+                        </span>
+                    </div>
                     <canvas id="mapCanvas"></canvas>
+                </div>
+
+                <!-- Live Telemetry Strip -->
+                <div class="mt-3">
+                    <div class="d-flex justify-content-between align-items-center mb-1 small">
+                        <span class="fw-semibold text-dark" id="liveTargetText">
+                            <i class="bi bi-compass text-primary me-1"></i> Preparing route...
+                        </span>
+                        <span class="fw-bold text-primary" id="liveProgressPct">0%</span>
+                    </div>
+                    <div class="progress mb-3" style="height: 8px; border-radius: 999px;">
+                        <div id="liveProgressBar" class="progress-bar progress-bar-striped progress-bar-animated bg-primary" role="progressbar" style="width: 5%;"></div>
+                    </div>
+
+                    <div class="row g-2">
+                        <div class="col-6 col-md-3">
+                            <div class="telemetry-tile">
+                                <div class="label">ETA</div>
+                                <div class="value text-primary" id="tel_eta">--</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="telemetry-tile">
+                                <div class="label">Remaining</div>
+                                <div class="value" id="tel_remaining">-- km</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="telemetry-tile">
+                                <div class="label">Est. Speed</div>
+                                <div class="value text-success" id="tel_speed">0 km/h</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <div class="telemetry-tile">
+                                <div class="label">GPS Sync</div>
+                                <div class="value text-muted" id="tel_sync">Live</div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -37,7 +119,12 @@
                         <div class="text-muted small">Driver Name:</div>
                         <h6 class="fw-bold text-dark mb-2" id="val_driver_name">N/A</h6>
                         <div class="text-muted small">Contact Number:</div>
-                        <h6 class="fw-semibold text-dark"><i class="bi bi-telephone text-success"></i> <span id="val_driver_phone">N/A</span></h6>
+                        <div class="d-flex justify-content-between align-items-center">
+                            <h6 class="fw-semibold text-dark mb-0"><i class="bi bi-telephone text-success"></i> <span id="val_driver_phone">N/A</span></h6>
+                            <a href="#" id="callDriverBtn" class="btn btn-sm btn-success rounded-pill px-3 d-none">
+                                <i class="bi bi-telephone-fill me-1"></i> Call
+                            </a>
+                        </div>
                     </div>
 
                     <div class="bg-light p-3 rounded-3 mb-3 border">
@@ -124,12 +211,7 @@
                     <div class="mb-3">
                         <label class="form-label fw-semibold text-dark">Stop Location</label>
                         <select id="mid_stop_select" class="form-select form-control-custom" required>
-                            <option value="" disabled selected>Select stop landmark</option>
-                            <option value="Airport" data-lat="28.5562" data-lng="77.1000">Indira Gandhi Intl Airport (A)</option>
-                            <option value="Metro Station" data-lat="28.6139" data-lng="77.2090">Connaught Place Metro (B)</option>
-                            <option value="Downtown Mall" data-lat="28.6304" data-lng="77.2177">Select Citywalk Mall (C)</option>
-                            <option value="University Campus" data-lat="28.6863" data-lng="77.2218">Delhi University (D)</option>
-                            <option value="IT Park" data-lat="28.5355" data-lng="77.3910">Noida IT Park Sector 62 (E)</option>
+                            <option value="" disabled selected>Loading Delhi NCR locations...</option>
                         </select>
                         <input type="hidden" name="stop_location" id="mid_stop_location">
                         <input type="hidden" name="stop_lat" id="mid_stop_lat">
@@ -179,19 +261,41 @@
 <?php endif; ?>
 
 <!-- Load canvas tracker script -->
-<script src="assets/js/map.js"></script>
+<script src="assets/js/map.js?v=<?= @filemtime(__DIR__ . '/../../assets/js/map.js') ?: time() ?>"></script>
 <script>
 $(document).ready(function() {
     const bookingId = <?= $booking['id'] ?>;
     const role = "<?= $_SESSION['role'] ?>";
+
+    // Populate Mid-Ride Add Stop dropdown with all 16 Delhi NCR locations
+    const excludeVals = [<?= json_encode($booking['pickup_location']) ?>, <?= json_encode($booking['drop_location']) ?>];
+    if (window.buildLocationOptionsHtml) {
+        $('#mid_stop_select').html(window.buildLocationOptionsHtml('Select stop landmark', excludeVals));
+    }
 
     // Setup coordinates parameters
     const coordinates = {
         pickup: { lat: parseFloat("<?= $booking['pickup_lat'] ?>"), lng: parseFloat("<?= $booking['pickup_lng'] ?>") },
         drop: { lat: parseFloat("<?= $booking['drop_lat'] ?>"), lng: parseFloat("<?= $booking['drop_lng'] ?>") },
         driver: <?= $driver ? json_encode(['lat' => floatval($driver['latitude']), 'lng' => floatval($driver['longitude'])]) : 'null' ?>,
-        stops: <?= json_encode($stops ?? []) ?>
+        stops: <?= json_encode($stops ?? []) ?>,
+        pickupName: <?= json_encode($booking['pickup_location']) ?>,
+        dropName: <?= json_encode($booking['drop_location']) ?>,
+        status: <?= json_encode($booking['status']) ?>
     };
+
+    function updateStepper(status) {
+        const order = ['pending', 'accepted', 'ongoing', 'completed'];
+        const curIdx = order.indexOf(status);
+        $('#rideStepper .ride-step').each(function() {
+            const stepKey = $(this).data('step');
+            const idx = order.indexOf(stepKey);
+            $(this).removeClass('active done');
+            if (idx < curIdx) $(this).addClass('done');
+            else if (idx === curIdx) $(this).addClass('active');
+        });
+    }
+    updateStepper(coordinates.status);
 
     const purposeLabels = {
         quick_stop: 'Quick Stop',
@@ -250,8 +354,44 @@ $(document).ready(function() {
 
     renderStopsTimeline(coordinates.stops, <?= Booking::MAX_STOPS ?>);
 
-    // Instantiate Canvas GPS Simulation
-    const tracker = new MapSimulation('mapCanvas', bookingId, role, coordinates);
+    // Instantiate Canvas GPS Simulation with live telemetry hook
+    let trackDark = false;
+    const tracker = new MapSimulation('mapCanvas', bookingId, role, coordinates, {
+        height: 420,
+        onTelemetry: (t) => {
+            const etaText = t.phase === 'pending' ? 'Searching' : (t.etaMin <= 0 ? 'Arriving' : t.etaMin + ' min');
+            $('#hud_eta').text(etaText);
+            $('#tel_eta').text(etaText);
+            $('#tel_remaining').text(t.remainingKm.toFixed(1) + ' km');
+            $('#tel_speed').text(t.speedKmh + ' km/h');
+            $('#tel_sync').text(t.lastSyncSec <= 3 ? 'Live' : t.lastSyncSec + 's ago');
+            $('#hud_gps').text(`${t.currentLat.toFixed(4)}, ${t.currentLng.toFixed(4)}`);
+            $('#liveTargetText').html(`<i class="bi bi-compass text-primary me-1"></i> Heading to: <strong>${escapeHtml(t.targetLabel)}</strong>`);
+            $('#liveProgressPct').text(t.progressPct + '%');
+            $('#liveProgressBar').css('width', Math.max(4, t.progressPct) + '%');
+
+            if (t.phase === 'accepted') {
+                $('#liveHeadingSubtitle').text('Your driver is on the way to your pickup location.');
+                $('#liveProgressBar').removeClass('bg-primary bg-success').addClass('bg-warning');
+            } else if (t.phase === 'ongoing') {
+                $('#liveHeadingSubtitle').text('Trip in progress — live route tracking active.');
+                $('#liveProgressBar').removeClass('bg-warning bg-success').addClass('bg-primary');
+            } else if (t.phase === 'completed') {
+                $('#liveHeadingSubtitle').text('You have arrived at your destination.');
+                $('#liveProgressBar').removeClass('bg-warning bg-primary progress-bar-animated').addClass('bg-success');
+            } else {
+                $('#liveHeadingSubtitle').text('Broadcasting your ride request to nearby drivers.');
+            }
+        }
+    });
+
+    $('#recenterMapBtn').on('click', () => tracker.recenter());
+    $('#toggleTrackThemeBtn').on('click', function() {
+        trackDark = !trackDark;
+        tracker.setDarkMode(trackDark);
+        $(this).toggleClass('active-dark', trackDark)
+            .html(trackDark ? '<i class="bi bi-sun"></i>' : '<i class="bi bi-moon-stars"></i>');
+    });
 
     // Watch status changes and update details dashboard panels
     function updateDetailsPanel() {
@@ -315,12 +455,14 @@ $(document).ready(function() {
                     }
 
                     $('#tripStatusBadge').text(statusTxt).removeClass().addClass('badge px-3 py-2 rounded-pill ' + badgeClass);
+                    updateStepper(bookingStatus);
 
                     // Fill assigned driver info
                     if (res.driver) {
                         console.log('Updating driver info:', res.driver);
                         $('#val_driver_name').text(res.driver.name);
                         $('#val_driver_phone').text(res.driver.phone);
+                        $('#callDriverBtn').attr('href', 'tel:' + res.driver.phone).removeClass('d-none');
                         $('#val_vehicle_model').text(res.driver.vehicle_model);
                         $('#val_vehicle_color').text(res.driver.color);
                         $('#val_plate_number').text(res.driver.plate_number);

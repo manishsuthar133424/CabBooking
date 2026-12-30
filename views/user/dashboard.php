@@ -32,12 +32,7 @@
                         <div class="mb-3">
                             <label class="form-label fw-semibold text-dark">Pick-up Landmark (A)</label>
                             <select id="pickup_select" class="form-select form-control-custom" required>
-                                <option value="" disabled selected>Select pick-up point</option>
-                                <option value="Airport" data-lat="28.5562" data-lng="77.1000">Indira Gandhi Intl Airport (A)</option>
-                                <option value="Metro Station" data-lat="28.6139" data-lng="77.2090">Connaught Place Metro (B)</option>
-                                <option value="Downtown Mall" data-lat="28.6304" data-lng="77.2177">Select Citywalk Mall (C)</option>
-                                <option value="University Campus" data-lat="28.6863" data-lng="77.2218">Delhi University (D)</option>
-                                <option value="IT Park" data-lat="28.5355" data-lng="77.3910">Noida IT Park Sector 62 (E)</option>
+                                <option value="" disabled selected>Loading Delhi NCR locations...</option>
                             </select>
                             <input type="hidden" name="pickup_location" id="pickup_location">
                             <input type="hidden" name="pickup_lat" id="pickup_lat">
@@ -65,12 +60,7 @@
                         <div class="mb-3">
                             <label class="form-label fw-semibold text-dark">Drop-off Landmark (Destination)</label>
                             <select id="drop_select" class="form-select form-control-custom" required>
-                                <option value="" disabled selected>Select drop-off point</option>
-                                <option value="Airport" data-lat="28.5562" data-lng="77.1000">Indira Gandhi Intl Airport (A)</option>
-                                <option value="Metro Station" data-lat="28.6139" data-lng="77.2090">Connaught Place Metro (B)</option>
-                                <option value="Downtown Mall" data-lat="28.6304" data-lng="77.2177">Select Citywalk Mall (C)</option>
-                                <option value="University Campus" data-lat="28.6863" data-lng="77.2218">Delhi University (D)</option>
-                                <option value="IT Park" data-lat="28.5355" data-lng="77.3910">Noida IT Park Sector 62 (E)</option>
+                                <option value="" disabled selected>Loading Delhi NCR locations...</option>
                             </select>
                             <input type="hidden" name="drop_location" id="drop_location">
                             <input type="hidden" name="drop_lat" id="drop_lat">
@@ -176,25 +166,54 @@
 
             <div class="col-lg-7">
                 <div class="card-premium p-4 border-0 shadow-sm h-100">
-                    <h4 class="brand-font text-dark mb-3"><i class="bi bi-map-fill text-primary me-2"></i>Coverage Map & Rates</h4>
-                    <p class="text-muted small">Select your landmarks. Below are the current rates configured by administration.</p>
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                        <div>
+                            <h4 class="brand-font text-dark mb-0"><i class="bi bi-map-fill text-primary me-2"></i>Coverage Map &amp; Rates</h4>
+                            <p class="text-muted small mb-0">16 Delhi NCR hubs covered. Click any pin on the map to pick Pickup &amp; Drop-off!</p>
+                        </div>
+                        <button type="button" id="toggleCoverageTheme" class="map-theme-toggle">
+                            <i class="bi bi-moon-stars"></i> Night Map
+                        </button>
+                    </div>
                     
                     <!-- Grid of rates configured -->
-                    <div class="row g-2 mb-4">
+                    <div class="row g-2 mb-3 mt-1">
                         <?php foreach ($fareRates as $rate): ?>
                             <div class="col-md-4">
-                                <div class="bg-light p-3 rounded-3 text-center border">
-                                    <h6 class="fw-bold text-dark brand-font mb-1"><?= ucfirst(e($rate['vehicle_type'])) ?></h6>
-                                    <div class="small text-muted mb-0">Base: <strong>₹<?= number_format($rate['base_fare'], 2) ?></strong></div>
-                                    <div class="small text-muted">Per KM: <strong>₹<?= number_format($rate['per_km_rate'], 2) ?></strong></div>
+                                <div class="bg-light p-2 px-3 rounded-3 text-center border">
+                                    <h6 class="fw-bold text-dark brand-font mb-0 small"><?= ucfirst(e($rate['vehicle_type'])) ?></h6>
+                                    <div class="text-muted" style="font-size: 11px;">Base <strong>₹<?= number_format($rate['base_fare'], 0) ?></strong> &bull; <strong>₹<?= number_format($rate['per_km_rate'], 0) ?>/km</strong></div>
                                 </div>
                             </div>
                         <?php endforeach; ?>
                     </div>
 
-                    <!-- Canvas for showing landmarks -->
-                    <div class="map-canvas-container">
+                    <!-- Category Filter Pills -->
+                    <div class="d-flex flex-wrap gap-1 mb-2" id="coverageCategoryFilters"></div>
+
+                    <!-- High-DPI Interactive Coverage Map Canvas -->
+                    <div class="map-canvas-container coverage-map-box">
+                        <div class="map-hud-top">
+                            <span class="map-hud-chip light" id="coverageHintChip">
+                                <i class="bi bi-cursor-fill text-primary"></i> Click pin to set Pickup (A)
+                            </span>
+                            <span class="map-hud-chip" id="coverageCountChip">
+                                <i class="bi bi-geo-alt-fill text-warning"></i> 16 Locations
+                            </span>
+                        </div>
                         <canvas id="preBookingMap"></canvas>
+                    </div>
+
+                    <!-- Live Route Summary Bar -->
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 pt-2 border-top small">
+                        <div id="coverageRouteSummary" class="text-muted">
+                            <i class="bi bi-signpost-2 text-primary me-1"></i> Select pickup &amp; drop-off to preview route distance.
+                        </div>
+                        <div class="d-flex gap-3 text-muted" style="font-size: 11px;">
+                            <span><span class="d-inline-block rounded-circle me-1" style="width:9px;height:9px;background:#10b981;"></span>Pickup (A)</span>
+                            <span><span class="d-inline-block rounded-circle me-1" style="width:9px;height:9px;background:#f59e0b;"></span>Stop</span>
+                            <span><span class="d-inline-block rounded-circle me-1" style="width:9px;height:9px;background:#ef4444;"></span>Drop</span>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -208,14 +227,11 @@
 <script>
 $(document).ready(function() {
     const MAX_STOPS = <?= Booking::MAX_STOPS ?>;
-    const stopOptionsHtml = `
-        <option value="" disabled selected>Select stop point</option>
-        <option value="Airport" data-lat="28.5562" data-lng="77.1000">Indira Gandhi Intl Airport (A)</option>
-        <option value="Metro Station" data-lat="28.6139" data-lng="77.2090">Connaught Place Metro (B)</option>
-        <option value="Downtown Mall" data-lat="28.6304" data-lng="77.2177">Select Citywalk Mall (C)</option>
-        <option value="University Campus" data-lat="28.6863" data-lng="77.2218">Delhi University (D)</option>
-        <option value="IT Park" data-lat="28.5355" data-lng="77.3910">Noida IT Park Sector 62 (E)</option>
-    `;
+
+    // Populate Pickup, Drop-off & Stop dropdowns from shared locations registry
+    $('#pickup_select').html(window.buildLocationOptionsHtml('Select pick-up point'));
+    $('#drop_select').html(window.buildLocationOptionsHtml('Select drop-off point'));
+    const stopOptionsHtml = window.buildLocationOptionsHtml('Select stop point');
 
     // Helper: Collect current stop entries from DOM and sync hidden #stops_json
     function collectStops() {
@@ -449,103 +465,98 @@ $(document).ready(function() {
         });
     }
 
-    // 4. Drawing coordinates preview on Canvas
-    const canvas = document.getElementById('preBookingMap');
-    if (canvas) {
-        const ctx = canvas.getContext('2d');
-        const container = canvas.parentElement;
-        canvas.width = container.clientWidth;
-        canvas.height = 360;
+    // 4. Interactive High-DPI Coverage Map (16 Delhi NCR Locations)
+    let coverageMap = null;
+    let coverageDark = false;
 
-        const landmarks = {
-            'Airport': { x: 80, y: 300, color: '#a855f7', label: 'Airport (A)' },
-            'Metro Station': { x: 220, y: 150, color: '#f59e0b', label: 'Connaught Place (B)' },
-            'Downtown Mall': { x: 380, y: 240, color: '#ef4444', label: 'Select Citywalk (C)' },
-            'University Campus': { x: 250, y: 60, color: '#3b82f6', label: 'Delhi University (D)' },
-            'IT Park': { x: 500, y: 120, color: '#10b981', label: 'IT Park Noida (E)' }
-        };
+    if (document.getElementById('preBookingMap') && window.SmartCabCoverageMap) {
+        // Render category filter pills
+        const filterBox = $('#coverageCategoryFilters');
+        Object.keys(window.SMARTCAB_CATEGORIES).forEach(key => {
+            const cat = window.SMARTCAB_CATEGORIES[key];
+            const activeClass = key === 'all' ? 'active' : '';
+            filterBox.append(`<button type="button" class="map-filter-chip ${activeClass}" data-category="${key}">${cat.label}</button>`);
+        });
 
-        function drawLocations() {
-            ctx.fillStyle = '#f8fafc';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-            // Draw connecting path roads for preview
-            ctx.lineWidth = 10;
-            ctx.strokeStyle = '#e2e8f0';
-            ctx.beginPath();
-            ctx.moveTo(80, 300); ctx.lineTo(220, 150);
-            ctx.lineTo(250, 60); ctx.lineTo(380, 240);
-            ctx.lineTo(500, 120);
-            ctx.stroke();
-
-            // Highlight selected route A -> S1 -> ... -> Drop
-            const pickupKey = $('#pickup_select').val();
-            const dropKey = $('#drop_select').val();
-            const stops = collectStops();
-
-            if (pickupKey && dropKey && pickupKey !== dropKey) {
-                const routeNodes = [landmarks[pickupKey]];
-                stops.forEach(s => {
-                    if (landmarks[s.location]) routeNodes.push(landmarks[s.location]);
-                });
-                routeNodes.push(landmarks[dropKey]);
-                
-                ctx.lineWidth = 4;
-                ctx.strokeStyle = '#3b82f6';
-                ctx.setLineDash([6, 4]);
-                ctx.beginPath();
-                ctx.moveTo(routeNodes[0].x, routeNodes[0].y);
-                for (let i = 1; i < routeNodes.length; i++) {
-                    ctx.lineTo(routeNodes[i].x, routeNodes[i].y);
+        coverageMap = new window.SmartCabCoverageMap('preBookingMap', {
+            height: 390,
+            onPinClick: (loc) => {
+                const currentPickup = $('#pickup_select').val();
+                const currentDrop = $('#drop_select').val();
+                if (!currentPickup || (currentPickup && currentDrop)) {
+                    $('#pickup_select').val(loc.value).trigger('change');
+                    if (currentDrop === loc.value) {
+                        $('#drop_select').val('');
+                        $('#drop_location, #drop_lat, #drop_lng').val('');
+                    }
+                    window.showToast('Pickup Set', `${loc.name} selected as Pickup (A). Now click a Drop-off pin.`, 'success');
+                } else if (loc.value !== currentPickup) {
+                    $('#drop_select').val(loc.value).trigger('change');
+                    window.showToast('Drop-off Set', `${loc.name} selected as Destination.`, 'info');
                 }
-                ctx.stroke();
-                ctx.setLineDash([]);
             }
+        });
 
-            // Draw Landmark pins
-            for (let name in landmarks) {
-                const lm = landmarks[name];
-                
-                ctx.beginPath();
-                ctx.arc(lm.x, lm.y, 8, 0, 2 * Math.PI);
-                ctx.fillStyle = lm.color;
-                ctx.fill();
-                ctx.strokeStyle = '#ffffff';
-                ctx.lineWidth = 2;
-                ctx.stroke();
+        $(document).on('click', '.map-filter-chip', function() {
+            const cat = $(this).data('category');
+            $('.map-filter-chip').removeClass('active');
+            $(this).addClass('active');
+            coverageMap.setCategory(cat);
+            const count = cat === 'all'
+                ? window.SMARTCAB_LOCATIONS.length
+                : window.SMARTCAB_LOCATIONS.filter(l => l.category === cat).length;
+            $('#coverageCountChip').html(`<i class="bi bi-geo-alt-fill text-warning"></i> ${count} Locations`);
+        });
 
-                ctx.fillStyle = '#1e293b';
-                ctx.font = 'bold 10px Inter';
-                ctx.textAlign = 'center';
-                ctx.fillText(lm.label, lm.x, lm.y - 12);
-            }
-
-            // Draw numbered Stop badges on top of stop landmarks
-            stops.forEach((s, idx) => {
-                const lm = landmarks[s.location];
-                if (!lm) return;
-                ctx.beginPath();
-                ctx.arc(lm.x, lm.y, 11, 0, 2 * Math.PI);
-                ctx.fillStyle = '#f59e0b';
-                ctx.fill();
-                ctx.strokeStyle = '#1e293b';
-                ctx.lineWidth = 2;
-                ctx.stroke();
-                ctx.fillStyle = '#1e293b';
-                ctx.font = 'bold 9px Arial';
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                ctx.fillText('S' + (idx + 1), lm.x, lm.y);
-                ctx.textBaseline = 'alphabetic';
-                if (s.purpose === 'friend_pickup') {
-                    ctx.fillStyle = '#b45309';
-                    ctx.font = 'bold 9px Inter';
-                    ctx.fillText('Friend Pickup', lm.x, lm.y + 20);
-                }
-            });
-        }
-        
-        drawLocations();
+        $('#toggleCoverageTheme').on('click', function() {
+            coverageDark = !coverageDark;
+            coverageMap.setDarkMode(coverageDark);
+            $(this).toggleClass('dark-on', coverageDark)
+                .html(coverageDark ? '<i class="bi bi-sun"></i> Light Map' : '<i class="bi bi-moon-stars"></i> Night Map');
+        });
     }
+
+    function drawLocations() {
+        const pickupKey = $('#pickup_select').val();
+        const dropKey = $('#drop_select').val();
+        const stops = collectStops();
+
+        if (coverageMap) {
+            coverageMap.setSelection(pickupKey, dropKey, stops);
+        }
+
+        // Update floating hint chip
+        if (!pickupKey) {
+            $('#coverageHintChip').html('<i class="bi bi-cursor-fill text-primary"></i> Click pin to set Pickup (A)');
+        } else if (!dropKey) {
+            $('#coverageHintChip').html('<i class="bi bi-cursor-fill text-danger"></i> Click pin to set Drop-off');
+        } else {
+            $('#coverageHintChip').html('<i class="bi bi-check-circle-fill text-success"></i> Route Ready');
+        }
+
+        // Update live route summary strip
+        if (pickupKey && dropKey && pickupKey !== dropKey) {
+            const pLoc = window.findSmartCabLocation(pickupKey);
+            const dLoc = window.findSmartCabLocation(dropKey);
+            if (pLoc && dLoc) {
+                const chain = [pLoc];
+                stops.forEach(s => {
+                    const sl = window.findSmartCabLocation(s.location);
+                    if (sl) chain.push(sl);
+                });
+                chain.push(dLoc);
+                let totalKm = 0;
+                for (let i = 0; i < chain.length - 1; i++) {
+                    totalKm += window.haversineKm(chain[i].lat, chain[i].lng, chain[i + 1].lat, chain[i + 1].lng);
+                }
+                const names = chain.map(c => `<strong>${c.shortLabel}</strong>`).join(' <i class="bi bi-arrow-right text-muted mx-1"></i> ');
+                $('#coverageRouteSummary').html(`<i class="bi bi-signpost-2-fill text-primary me-1"></i> ${names} <span class="badge bg-primary ms-2">${totalKm.toFixed(1)} km</span>`);
+            }
+        } else {
+            $('#coverageRouteSummary').html('<i class="bi bi-signpost-2 text-primary me-1"></i> Select pickup &amp; drop-off to preview route distance.');
+        }
+    }
+
+    drawLocations();
 });
 </script>
